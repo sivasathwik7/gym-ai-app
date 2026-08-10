@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FitForge AI — Professional Gym & Performance OS</title>
+  <meta name="description" content="AI-Powered Gym, Complete Progress Management, Workout Tracking, Macro Nutrition, and AI Coach System" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Outfit:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+
+<!-- ============================================================ -->
+<!-- AUTHENTICATION SCREEN                                        -->
+<!-- ============================================================ -->
+<div id="auth-screen" style="display:none">
+  <div class="auth-wrapper">
+    <div class="auth-backdrop-glow"></div>
+    <div class="auth-card-container">
+      <div class="auth-brand-header">
+        <div class="brand-logo-icon">⚡</div>
+        <div class="brand-name">FitForge<span class="highlight">.AI</span></div>
+      </div>
+      <p class="auth-subtext">AI Personal Trainer &amp; Complete Progress Management System</p>
+
+      <div class="auth-segmented-control">
+        <button class="segmented-btn active" id="tab-btn-login" onclick="showAuthMode('login')">Sign In</button>
+        <button class="segmented-btn" id="tab-btn-register" onclick="showAuthMode('register')">Create Account</button>
+      </div>
+
+      <form id="form-login" onsubmit="handleLoginSubmit(event)">
+        <div class="input-group">
+          <label for="login-email">Email Address</label>
+          <input type="email" id="login-email" class="form-control" placeholder="alex@fitforge.ai" value="demo@fitai.com" required />
+        </div>
+        <div class="input-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" class="form-control" placeholder="••••••••" value="password123" required />
+        </div>
+        <div id="login-error-msg" class="auth-feedback-error"></div>
+        <button type="submit" class="btn btn-accent btn-full">
+          <span>Sign In to FitForge</span>
+          <span class="btn-arrow">→</span>
+        </button>
+        <div class="demo-credential-box">
+          <span class="demo-badge">DEMO ACCOUNT</span> demo@fitai.com / password123
+        </div>
+      </form>
+
+      <form id="form-register" style="display:none" onsubmit="handleRegisterSubmit(event)">
+        <div class="input-group">
+          <label for="reg-email">Email Address</label>
+          <input type="email" id="reg-email" class="form-control" placeholder="name@domain.com" required />
+        </div>
+        <div class="input-group">
+          <label for="reg-password">Password (Min 8 chars)</label>
+          <input type="password" id="reg-password" class="form-control" placeholder="••••••••" minlength="8" required />
+        </div>
+        <div id="reg-error-msg" class="auth-feedback-error"></div>
+        <button type="submit" class="btn btn-accent btn-full">
+          <span>Create My Account</span>
+          <span class="btn-arrow">→</span>
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- MAIN APPLICATION LAYOUT                                      -->
+<!-- ============================================================ -->
+<div id="app-screen" style="display:none">
+  <div class="app-layout">
+
+    <!-- ====================================================== -->
+    <!-- SIDEBAR NAVIGATION — 3 GROUPED SECTIONS                -->
+    <!-- ====================================================== -->
+    <aside class="app-sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo-icon">⚡</div>
+        <div class="brand-text">
+          <span class="brand-title">FitForge</span>
+          <span class="brand-tag">AI SYSTEM</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+
+        <!-- GROUP 1: OVERVIEW -->
+        <div class="nav-group-label">OVERVIEW</div>
+        <a class="nav-link active" id="nav-dashboard" onclick="navigate('dashboard')">
+          <span class="nav-icon">📊</span>
+          <span class="nav-label">Dashboard</span>
+        </a>
+        <a class="nav-link" id="nav-calendar" onclick="navigate('calendar')">
+          <span class="nav-icon">📅</span>
+          <span class="nav-label">Workout Calendar</span>
+        </a>
+
+        <!-- GROUP 2: TRAINING -->
+        <div class="nav-group-label">TRAINING</div>
+        <a class="nav-link" id="nav-workouts" onclick="navigate('workouts')">
+          <span class="nav-icon">🏋️</span>
+          <span class="nav-label">Workout Studio</span>
+        </a>
+        <a class="nav-link" id="nav-trainer" onclick="navigate('trainer')">
+          <span class="nav-icon">🧠</span>
+          <span class="nav-label">AI Performance</span>
+        </a>
+        <a class="nav-link" id="nav-aichat" onclick="navigate('aichat')">
+          <span class="nav-icon">💬</span>
+          <span class="nav-label">AI Coach Chat</span>
+        </a>
+
+        <!-- GROUP 3: HEALTH & BODY -->
+        <div class="nav-group-label">HEALTH &amp; BODY</div>
+        <a class="nav-link" id="nav-nutrition" onclick="navigate('nutrition')">
+          <span class="nav-icon">🥗</span>
+          <span class="nav-label">Nutrition &amp; Macros</span>
+        </a>
+        <a class="nav-link" id="nav-progress" onclick="navigate('progress')">
+          <span class="nav-icon">📈</span>
+          <span class="nav-label">Body &amp; Progress</span>
+        </a>
+        <a class="nav-link" id="nav-reports" onclick="navigate('reports')">
+          <span class="nav-icon">📄</span>
+          <span class="nav-label">Reports &amp; Export</span>
+        </a>
+      </nav>
+
+      <!-- ACCOUNT SECTION -->
+      <div class="sidebar-account-divider"></div>
+      <div class="sidebar-user-card">
+        <div class="user-avatar" id="sidebar-avatar">A</div>
+        <div class="user-info">
+          <div class="user-name" id="sidebar-user-name">Athlete</div>
+          <div class="user-status" id="sidebar-user-status">General Fitness</div>
+        </div>
+        <button class="logout-btn" onclick="executeLogout()" title="Sign Out">🚪</button>
+      </div>
+    </aside>
+
+    <!-- ====================================================== -->
+    <!-- MAIN CONTENT AREA                                      -->
+    <!-- ====================================================== -->
+    <main class="app-main">
+
+      <!-- GLOBAL TOP HEADER BAR -->
+      <header class="main-topbar">
+        <div class="topbar-left">
+          <h2 id="topbar-greeting">Good Day, Athlete ⚡</h2>
+          <span id="topbar-date" class="topbar-date-pill">Loading...</span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-outline btn-sm" onclick="openAIGeneratorModal()">✨ AI Plan Generator</button>
+          <button class="btn btn-outline btn-sm" onclick="openWaterModal()">💧 Log Water</button>
+          <button class="btn btn-accent btn-sm" onclick="navigate('workouts')">🏋️ + New Session</button>
+        </div>
+      </header>
+
+      <!-- ======================================================== -->
+      <!-- TAB: DASHBOARD                                           -->
+      <!-- ======================================================== -->
+      <div id="tab-dashboard" class="tab-view active">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">Daily Overview</h3>
+            <p class="page-subtitle">Your personalized training briefing, powered by AI</p>
+          </div>
+        </div>
+
+        <!-- AI Coach Banner -->
+        <div class="ai-hero-card">
+          <div class="ai-hero-header">
+            <div class="ai-pill">
+              <span class="ai-sparkle">✨</span>
+              <span>AI PERFORMANCE BRIEFING</span>
+            </div>
+            <button class="btn btn-text btn-sm" onclick="navigate('aichat')">Ask AI Coach →</button>
+          </div>
+          <div id="dash-ai-messages" class="ai-hero-body">
+            <div class="ai-msg-skeleton">Analysing training load, nutrition intake, and recovery signals...</div>
+          </div>
+        </div>
+
+        <!-- 4 KPI Metric Cards -->
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="metric-header">
+              <span class="metric-icon icon-cyan">🔥</span>
+              <span class="metric-title">CALORIE INTAKE</span>
+            </div>
+            <div class="metric-body">
+              <div class="metric-val" id="dash-cal-val">0 <span class="unit">kcal</span></div>
+              <div class="metric-sub" id="dash-cal-target">Target: 2,500 kcal</div>
+            </div>
+            <div class="metric-progress">
+              <div class="metric-bar" id="dash-cal-bar" style="width: 0%; background: var(--cyan-gradient)"></div>
+            </div>
+          </div>
+
+          <div class="metric-card">
+            <div class="metric-header">
+              <span class="metric-icon icon-emerald">🥩</span>
+              <span class="metric-title">PROTEIN TARGET</span>
+            </div>
+            <div class="metric-body">
+              <div class="metric-val" id="dash-prot-val">0 <span class="unit">g</span></div>
+              <div class="metric-sub" id="dash-prot-target">Target: 175 g</div>
+            </div>
+            <div class="metric-progress">
+              <div class="metric-bar" id="dash-prot-bar" style="width: 0%; background: var(--emerald-gradient)"></div>
+            </div>
+          </div>
+
+          <div class="metric-card">
+            <div class="metric-header">
+              <span class="metric-icon icon-purple">👑</span>
+              <span class="metric-title">WORKOUT STREAK</span>
+            </div>
+            <div class="metric-body">
+              <div class="metric-val" id="dash-streak-val">— <span class="unit">Days</span></div>
+              <div class="metric-sub" id="dash-sessions-count">0 Sessions This Week</div>
+            </div>
+            <div class="metric-progress">
+              <div class="metric-bar" id="dash-streak-bar" style="width: 0%; background: var(--purple-gradient)"></div>
+            </div>
+          </div>
+
+          <div class="metric-card">
+            <div class="metric-header">
+              <span class="metric-icon icon-blue">💧</span>
+              <span class="metric-title">DAILY HYDRATION</span>
+            </div>
+            <div class="metric-body">
+              <div class="metric-val" id="dash-water-val">0 <span class="unit">ml</span></div>
+              <div class="metric-sub">Target: 3,000 ml</div>
+            </div>
+            <div class="metric-progress">
+              <div class="metric-bar" id="dash-water-bar" style="width: 0%; background: var(--blue-gradient)"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Two-column content row -->
+        <div class="content-split-grid">
+          <!-- Recent Workouts -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">📋 Recent Workout Sessions</h3>
+                <p class="panel-sub">Last 4 logged sessions</p>
+              </div>
+              <button class="btn btn-outline btn-sm" onclick="navigate('workouts')">View All →</button>
+            </div>
+            <div id="dash-recent-workouts" class="panel-content-list">
+              <div class="empty-state-box">No workout sessions logged yet.</div>
+            </div>
+          </div>
+
+          <!-- Personal Records Wall -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">🏆 Personal Records</h3>
+                <p class="panel-sub">Auto-calculated on workout completion</p>
+              </div>
+              <span class="badge-gold">AUTO-DETECTED</span>
+            </div>
+            <div id="dash-prs-wall" class="prs-grid-list">
+              <div class="empty-state-box">Log heavy sets to unlock Personal Records!</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: WORKOUT STUDIO                                      -->
+      <!-- ======================================================== -->
+      <div id="tab-workouts" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">Workout Studio</h3>
+            <p class="page-subtitle">Build your session, log sets, track PRs automatically</p>
+          </div>
+          <button class="btn btn-emerald btn-sm" onclick="finishCurrentWorkout()">✅ Complete &amp; Save Session</button>
+        </div>
+
+        <!-- Rest Timer Banner (shown when active) -->
+        <div id="rest-timer-bar" class="rest-timer-banner" style="display:none">
+          <div class="rest-timer-info">
+            <span class="rest-timer-icon">⏱️</span>
+            <div>
+              <div class="rest-timer-label">REST TIMER</div>
+              <div class="rest-timer-hint">Take a breather before your next set</div>
+            </div>
+          </div>
+          <div class="rest-timer-display" id="rest-timer-clock">01:30</div>
+          <div class="rest-timer-actions">
+            <button class="btn btn-outline btn-sm" onclick="addRestTimerSeconds(30)">+30s</button>
+            <button class="btn btn-outline btn-sm" onclick="pauseRestTimer()" id="btn-rest-pause">Pause</button>
+            <button class="btn btn-accent btn-sm" onclick="stopRestTimer()">Skip ⏭</button>
+          </div>
+        </div>
+
+        <!-- Studio — Exercise Library + Active Session Logger -->
+        <div class="workout-studio-split">
+          <!-- Left: Exercise Database -->
+          <div class="panel-card flex-col">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">📚 Exercise Library</h3>
+                <p class="panel-sub">Search and add to your session</p>
+              </div>
+            </div>
+            <div class="search-filter-box">
+              <input type="text" id="ex-search-input" class="form-control" placeholder="Search exercises (e.g. Bench, Squat, Lat)..." oninput="handleExerciseSearch()" />
+              <div class="category-pills" id="muscle-category-pills">
+                <button class="pill active" onclick="filterMuscleCategory('all')">All</button>
+                <button class="pill" onclick="filterMuscleCategory('chest')">Chest</button>
+                <button class="pill" onclick="filterMuscleCategory('back')">Back</button>
+                <button class="pill" onclick="filterMuscleCategory('legs')">Legs</button>
+                <button class="pill" onclick="filterMuscleCategory('shoulders')">Shoulders</button>
+                <button class="pill" onclick="filterMuscleCategory('biceps')">Biceps</button>
+                <button class="pill" onclick="filterMuscleCategory('triceps')">Triceps</button>
+              </div>
+            </div>
+            <div id="exercise-library-list" class="exercise-items-scroll"></div>
+          </div>
+
+          <!-- Right: Active Session Logger -->
+          <div class="panel-card flex-col">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">⚡ Active Session Logger</h3>
+                <p class="panel-sub">Add exercises from the library — PRs auto-detected on save</p>
+              </div>
+            </div>
+            <div id="active-workout-builder" class="active-builder-scroll">
+              <div class="empty-workout-notice">
+                <div class="notice-icon">🏋️</div>
+                <h4>Session is Empty</h4>
+                <p>Click "+ Add" on exercises from the library to build your workout.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Workout History Log -->
+        <div class="panel-card" style="margin-top:1.5rem">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">📅 Complete Workout History</h3>
+              <p class="panel-sub">All logged training sessions</p>
+            </div>
+          </div>
+          <div id="workout-history-table-container"></div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: NUTRITION & MACROS                                  -->
+      <!-- ======================================================== -->
+      <div id="tab-nutrition" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">Nutrition &amp; Macros</h3>
+            <p class="page-subtitle">Track daily intake, meals, hydration, and sleep recovery</p>
+          </div>
+          <button class="btn btn-accent btn-sm" onclick="openFoodModal()">+ Log Food Item</button>
+        </div>
+
+        <!-- Nutrition Sub-Tabs -->
+        <div class="inner-tab-bar">
+          <button class="inner-tab-btn active" id="nutri-tab-btn-today" onclick="switchNutriTab('today')">🍽️ Today's Nutrition</button>
+          <button class="inner-tab-btn" id="nutri-tab-btn-sleep" onclick="switchNutriTab('sleep')">😴 Sleep &amp; Recovery</button>
+        </div>
+
+        <!-- SUB-TAB: Today's Nutrition -->
+        <div id="nutri-tab-today">
+
+          <!-- Macro Hero Bars -->
+          <div class="panel-card macro-hero-panel">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Today's Macro Distribution</h3>
+                <p class="panel-sub">USDA-verified macros — calculated per gram &amp; serving size</p>
+              </div>
+            </div>
+            <div class="macro-cards-row">
+              <div class="macro-box box-cal">
+                <div class="macro-box-title">CALORIES</div>
+                <div class="macro-box-val" id="macro-hero-cal">0 <span class="unit">kcal</span></div>
+                <div class="macro-box-target" id="macro-hero-cal-target">Target: 2,500 kcal</div>
+                <div class="macro-progress-line"><div id="macro-hero-cal-fill" style="width:0%"></div></div>
+              </div>
+              <div class="macro-box box-prot">
+                <div class="macro-box-title">PROTEIN</div>
+                <div class="macro-box-val" id="macro-hero-prot">0.0 <span class="unit">g</span></div>
+                <div class="macro-box-target" id="macro-hero-prot-target">Target: 175 g</div>
+                <div class="macro-progress-line"><div id="macro-hero-prot-fill" style="width:0%"></div></div>
+              </div>
+              <div class="macro-box box-carbs">
+                <div class="macro-box-title">CARBOHYDRATES</div>
+                <div class="macro-box-val" id="macro-hero-carbs">0.0 <span class="unit">g</span></div>
+                <div class="macro-box-target" id="macro-hero-carbs-target">Target: 280 g</div>
+                <div class="macro-progress-line"><div id="macro-hero-carbs-fill" style="width:0%"></div></div>
+              </div>
+              <div class="macro-box box-fats">
+                <div class="macro-box-title">FATS</div>
+                <div class="macro-box-val" id="macro-hero-fat">0.0 <span class="unit">g</span></div>
+                <div class="macro-box-target" id="macro-hero-fat-target">Target: 70 g</div>
+                <div class="macro-progress-line"><div id="macro-hero-fat-fill" style="width:0%"></div></div>
+              </div>
+              <div class="macro-box box-fiber">
+                <div class="macro-box-title">DIETARY FIBER</div>
+                <div class="macro-box-val" id="macro-hero-fiber">0.0 <span class="unit">g</span></div>
+                <div class="macro-box-target">Target: 35 g</div>
+                <div class="macro-progress-line"><div id="macro-hero-fiber-fill" style="width:0%"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Meals + Water side by side -->
+          <div class="content-split-grid" style="margin-top:1.5rem">
+            <!-- Logged Meals -->
+            <div class="panel-card">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">🍽️ Today's Logged Meals</h3>
+                  <p class="panel-sub">Grouped by meal category</p>
+                </div>
+                <button class="btn btn-outline btn-sm" onclick="openFoodModal()">+ Log Item</button>
+              </div>
+              <div id="meal-logs-by-category" class="meal-categories-list">
+                <div class="empty-state-box">No meals logged today. Click "+ Log Food Item" above!</div>
+              </div>
+            </div>
+
+            <!-- Water Tracker -->
+            <div class="panel-card">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">💧 Water Intake</h3>
+                  <p class="panel-sub">Daily hydration tracker</p>
+                </div>
+              </div>
+              <div class="water-tracker-content">
+                <div class="water-big-display" id="water-card-display">0 <span class="unit">ml</span></div>
+                <div class="water-goal-label">Daily Goal: 3,000 ml</div>
+                <div class="water-progress-bar">
+                  <div id="water-fill-bar" style="width:0%"></div>
+                </div>
+                <div class="quick-water-buttons" style="margin-top:1rem">
+                  <button class="btn btn-water" onclick="addWaterMl(250)">+250 ml</button>
+                  <button class="btn btn-water" onclick="addWaterMl(500)">+500 ml</button>
+                  <button class="btn btn-water" onclick="addWaterMl(750)">+750 ml</button>
+                  <button class="btn btn-water" onclick="addWaterMl(1000)">+1,000 ml</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-TAB: Sleep & Recovery -->
+        <div id="nutri-tab-sleep" style="display:none">
+          <div class="content-split-grid">
+            <!-- Sleep Log Form -->
+            <div class="panel-card">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">😴 Log Sleep Entry</h3>
+                  <p class="panel-sub">Track duration and quality for recovery insights</p>
+                </div>
+              </div>
+              <form onsubmit="handleSleepSubmit(event)">
+                <div class="grid-2-col">
+                  <div class="input-group">
+                    <label>Duration (Hours)</label>
+                    <input type="number" step="0.5" id="sleep-input-hours" class="form-control" placeholder="7.5" required />
+                  </div>
+                  <div class="input-group">
+                    <label>Quality Rating (1–5)</label>
+                    <input type="number" min="1" max="5" id="sleep-input-quality" class="form-control" placeholder="4" />
+                  </div>
+                </div>
+                <div class="sleep-quality-guide">
+                  <span>1 = Poor</span><span>3 = Moderate</span><span>5 = Excellent</span>
+                </div>
+                <button type="submit" class="btn btn-accent btn-full" style="margin-top:1rem">Save Sleep Log</button>
+              </form>
+            </div>
+
+            <!-- Sleep Tips -->
+            <div class="panel-card">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">💡 Recovery Insights</h3>
+                  <p class="panel-sub">Evidence-based sleep &amp; recovery guidelines</p>
+                </div>
+              </div>
+              <div class="recovery-tips-list">
+                <div class="recovery-tip-item">
+                  <span class="tip-icon">🌙</span>
+                  <div><strong>Optimal Sleep Window:</strong> 7–9 hours per night for peak muscle protein synthesis and hormonal recovery.</div>
+                </div>
+                <div class="recovery-tip-item">
+                  <span class="tip-icon">⏰</span>
+                  <div><strong>Consistency Matters:</strong> Maintain the same sleep and wake schedule daily, even on rest days.</div>
+                </div>
+                <div class="recovery-tip-item">
+                  <span class="tip-icon">📵</span>
+                  <div><strong>Pre-Sleep Routine:</strong> Avoid screens 60 minutes before bed to improve deep sleep quality score.</div>
+                </div>
+                <div class="recovery-tip-item">
+                  <span class="tip-icon">🥛</span>
+                  <div><strong>Night Protein:</strong> 40g casein protein before bed increases overnight muscle protein synthesis by 22%.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: BODY & PROGRESS                                     -->
+      <!-- ======================================================== -->
+      <div id="tab-progress" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">Body &amp; Progress Tracking</h3>
+            <p class="page-subtitle">Log measurements, upload progress photos, and track your transformation</p>
+          </div>
+        </div>
+
+        <!-- Measurements + Photo Upload side by side -->
+        <div class="content-split-grid">
+          <!-- Body Measurements Form -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">📏 Log Body Measurements</h3>
+                <p class="panel-sub">Track key body metrics over time</p>
+              </div>
+            </div>
+            <form onsubmit="handleBodyMeasurementSubmit(event)">
+              <div class="grid-2-col">
+                <div class="input-group">
+                  <label>Body Weight (kg)</label>
+                  <input type="number" step="0.1" id="bm-input-weight" class="form-control" placeholder="78.5" />
+                </div>
+                <div class="input-group">
+                  <label>Body Fat %</label>
+                  <input type="number" step="0.1" id="bm-input-fat" class="form-control" placeholder="14.5" />
+                </div>
+                <div class="input-group">
+                  <label>Waist (cm)</label>
+                  <input type="number" step="0.5" id="bm-input-waist" class="form-control" placeholder="81.0" />
+                </div>
+                <div class="input-group">
+                  <label>Chest (cm)</label>
+                  <input type="number" step="0.5" id="bm-input-chest" class="form-control" placeholder="104.0" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-accent btn-full" style="margin-top:1rem">Save Measurements</button>
+            </form>
+          </div>
+
+          <!-- Progress Photo Upload -->
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">📸 Upload Progress Photo</h3>
+                <p class="panel-sub">Front, back, and side view tracking</p>
+              </div>
+            </div>
+            <form onsubmit="handlePhotoUpload(event)">
+              <div class="grid-2-col">
+                <div class="input-group">
+                  <label>View / Angle</label>
+                  <select id="photo-category-select" class="form-control">
+                    <option value="front">Front View 👤</option>
+                    <option value="back">Back View 🧍</option>
+                    <option value="left_side">Left Side 👈</option>
+                    <option value="right_side">Right Side 👉</option>
+                  </select>
+                </div>
+                <div class="input-group">
+                  <label>Select Photo</label>
+                  <input type="file" id="photo-file-input" class="form-control" accept="image/*" required />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-emerald btn-full" style="margin-top:1rem">Upload Progress Photo</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Progress Photo Gallery -->
+        <div class="panel-card" style="margin-top:1.5rem">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">🖼️ Progress Photo Gallery</h3>
+              <p class="panel-sub">Your visual transformation timeline</p>
+            </div>
+          </div>
+          <div id="progress-photo-gallery" class="photo-gallery-grid"></div>
+        </div>
+
+        <!-- Weight Trend Chart -->
+        <div class="panel-card" style="margin-top:1.5rem">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">📉 Body Weight Trend</h3>
+              <p class="panel-sub">Interactive chart — last 15 entries</p>
+            </div>
+          </div>
+          <div class="chart-container-box">
+            <div id="weight-chart-empty" class="empty-state-box">Log body weight entries to render your weight trend chart.</div>
+            <svg id="weight-chart-svg" width="100%" height="240" viewBox="0 0 900 240" style="display:none"></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: WORKOUT CALENDAR                                    -->
+      <!-- ======================================================== -->
+      <div id="tab-calendar" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">Workout Calendar</h3>
+            <p class="page-subtitle">28-day view of completed sessions and PR achievements</p>
+          </div>
+          <span class="badge-cyan">MONTHLY LOG GRID</span>
+        </div>
+
+        <div class="panel-card">
+          <!-- Day Labels -->
+          <div class="calendar-weekday-row">
+            <div class="cal-weekday">Mon</div>
+            <div class="cal-weekday">Tue</div>
+            <div class="cal-weekday">Wed</div>
+            <div class="cal-weekday">Thu</div>
+            <div class="cal-weekday">Fri</div>
+            <div class="cal-weekday">Sat</div>
+            <div class="cal-weekday">Sun</div>
+          </div>
+          <div id="calendar-grid-container" class="calendar-grid"></div>
+          <!-- Legend -->
+          <div class="calendar-legend">
+            <span class="cal-legend-item"><span class="cal-dot dot-workout"></span> Workout Day</span>
+            <span class="cal-legend-item"><span class="cal-dot dot-pr"></span> PR Achieved</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: AI PERFORMANCE                                      -->
+      <!-- ======================================================== -->
+      <div id="tab-trainer" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">AI Performance Engine</h3>
+            <p class="page-subtitle">Overtraining risk analysis, muscle volume distribution, and nutrition consistency</p>
+          </div>
+        </div>
+
+        <!-- Row 1: Status Widgets -->
+        <div class="content-split-grid">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">⚠️ Training Load &amp; Overtraining Risk</h3>
+                <p class="panel-sub">Evaluates weekly session frequency and intensity</p>
+              </div>
+            </div>
+            <div id="trainer-overtrain-widget" class="status-insight-widget"></div>
+          </div>
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">😴 Sleep &amp; Readiness Index</h3>
+                <p class="panel-sub">Based on your logged sleep entries</p>
+              </div>
+            </div>
+            <div id="trainer-recovery-widget" class="status-insight-widget"></div>
+          </div>
+        </div>
+
+        <!-- Row 2: Volume + Nutrition -->
+        <div class="content-split-grid" style="margin-top:1.5rem">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">💪 Muscle Group Volume</h3>
+                <p class="panel-sub">Weekly training volume by muscle group (kg)</p>
+              </div>
+            </div>
+            <div id="trainer-muscle-volume-list" class="volume-bars-container">
+              <div class="empty-state-box">Complete workouts to analyse muscle volume distribution.</div>
+            </div>
+          </div>
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">🥗 Nutrition Consistency</h3>
+                <p class="panel-sub">Protein and calorie tracking adherence</p>
+              </div>
+            </div>
+            <div id="trainer-nutrition-consistency" class="metrics-details-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: AI COACH CHAT                                       -->
+      <!-- ======================================================== -->
+      <div id="tab-aichat" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">AI Coach Chat</h3>
+            <p class="page-subtitle">Ask anything about your training, nutrition, or progress — grounded in your real data</p>
+          </div>
+          <span class="badge-gold">GROUNDED IN YOUR DATA</span>
+        </div>
+
+        <div class="panel-card chat-panel-container">
+          <!-- Quick Preset Prompts -->
+          <div class="chat-presets-section">
+            <div class="chat-presets-label">Quick Questions</div>
+            <div class="quick-preset-prompts">
+              <button class="pill" onclick="sendPresetPrompt('Why is my weight not decreasing?')">"Why is my weight not decreasing?"</button>
+              <button class="pill" onclick="sendPresetPrompt('How should I train chest today?')">"How should I train chest today?"</button>
+              <button class="pill" onclick="sendPresetPrompt('What should I eat for dinner?')">"What should I eat for dinner?"</button>
+              <button class="pill" onclick="sendPresetPrompt('Did my bench press improve?')">"Did my bench press improve?"</button>
+              <button class="pill" onclick="sendPresetPrompt('Which muscle group am I neglecting?')">"Which muscle group am I neglecting?"</button>
+            </div>
+          </div>
+
+          <!-- Chat Messages -->
+          <div id="chat-messages-container" class="chat-messages-box">
+            <div class="chat-msg coach">
+              <div class="chat-avatar">🧠</div>
+              <div class="chat-bubble">Hello Athlete! I'm your AI Coach. Ask me anything about your workout history, nutrition targets, strength progression, or upcoming sessions — I'll analyse your real data to give you personalised advice!</div>
+            </div>
+          </div>
+
+          <!-- Chat Input -->
+          <form onsubmit="handleChatSubmit(event)" class="chat-input-form">
+            <input type="text" id="chat-input-field" class="form-control" placeholder="Ask your AI Coach a question..." required />
+            <button type="submit" class="btn btn-accent">Send →</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- TAB: REPORTS & EXPORT                                    -->
+      <!-- ======================================================== -->
+      <div id="tab-reports" class="tab-view" style="display:none">
+
+        <!-- Page Title -->
+        <div class="page-title-row">
+          <div>
+            <h3 class="page-title">Reports &amp; Export</h3>
+            <p class="page-subtitle">AI-generated weekly and monthly fitness performance reports</p>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="window.print()">🖨️ Print / Export PDF</button>
+        </div>
+
+        <!-- Report Tab Switcher -->
+        <div class="inner-tab-bar">
+          <button class="inner-tab-btn active" id="report-tab-btn-weekly" onclick="switchReportTab('weekly')">📄 Weekly Report</button>
+          <button class="inner-tab-btn" id="report-tab-btn-monthly" onclick="switchReportTab('monthly')">🗓️ Monthly Report</button>
+        </div>
+
+        <!-- Weekly Report Content -->
+        <div id="report-tab-weekly">
+          <div id="weekly-report-view" class="report-content-box">
+            <div class="report-loading">Loading weekly report...</div>
+          </div>
+        </div>
+
+        <!-- Monthly Report Content -->
+        <div id="report-tab-monthly" style="display:none">
+          <div id="monthly-report-view" class="report-content-box">
+            <div class="report-loading">Loading monthly report...</div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- MODAL: AI WORKOUT PLAN GENERATOR                            -->
+<!-- ============================================================ -->
+<div class="modal-backdrop" id="modal-ai-generator">
+  <div class="modal-card modal-lg">
+    <div class="modal-header">
+      <div>
+        <h3>✨ AI Workout Plan Generator</h3>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px">Build a custom multi-day routine tailored to your goal</p>
+      </div>
+      <button class="modal-close-btn" onclick="closeModal('modal-ai-generator')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form onsubmit="handleAIGeneratorSubmit(event)">
+        <div class="grid-2-col">
+          <div class="input-group">
+            <label>Primary Goal</label>
+            <select id="gen-goal-select" class="form-control">
+              <option value="muscle_gain" selected>Muscle Gain (Hypertrophy)</option>
+              <option value="strength_gain">Strength Gain (Powerlifting)</option>
+              <option value="fat_loss">Fat Loss &amp; Conditioning</option>
+              <option value="general_fitness">General Fitness</option>
+            </select>
+          </div>
+          <div class="input-group">
+            <label>Days per Week</label>
+            <input type="number" min="1" max="6" id="gen-days-input" class="form-control" value="4" />
+          </div>
+          <div class="input-group">
+            <label>Session Duration (Minutes)</label>
+            <input type="number" min="30" max="120" step="15" id="gen-duration-input" class="form-control" value="60" />
+          </div>
+          <div class="input-group">
+            <label>Equipment Available</label>
+            <select id="gen-equipment-select" class="form-control">
+              <option value="full_gym" selected>Full Commercial Gym</option>
+              <option value="home_dumbbells">Home Dumbbells &amp; Bench</option>
+              <option value="bodyweight">Bodyweight Only</option>
+            </select>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-accent btn-full" style="margin-top:1.25rem">✨ Generate AI Routine</button>
+      </form>
+      <div id="ai-generator-results-box" style="margin-top:1.25rem;display:none"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- MODAL: FOOD LOG                                             -->
+<!-- ============================================================ -->
+<div class="modal-backdrop" id="modal-food-search">
+  <div class="modal-card modal-lg">
+    <div class="modal-header">
+      <div>
+        <h3>🍽️ Log Food with Exact Macros</h3>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px">Search USDA food library or create a custom food</p>
+      </div>
+      <button class="modal-close-btn" onclick="closeModal('modal-food-search')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-tabs-header">
+        <button class="modal-tab-btn active" id="tab-btn-search-food" onclick="switchFoodModalTab('search')">🔍 Search Food Library</button>
+        <button class="modal-tab-btn" id="tab-btn-custom-food" onclick="switchFoodModalTab('custom')">➕ Create Custom Food</button>
+      </div>
+
+      <div id="modal-food-tab-search">
+        <input type="text" id="food-modal-search-input" class="form-control" style="margin-bottom:0.85rem" placeholder="Search food items (e.g. Chicken, Rice, Egg)..." oninput="handleFoodModalSearch()" />
+        <div id="food-modal-search-results" class="food-search-results-list"></div>
+        <div id="selected-food-details-box" class="selected-food-box" style="display:none">
+          <div class="selected-food-title" id="selected-food-title-text"></div>
+          <div class="grid-2-col" style="margin-top:0.75rem;margin-bottom:0.75rem">
+            <div class="input-group">
+              <label>Meal Category</label>
+              <select id="log-meal-category-select" class="form-control">
+                <option value="breakfast">Breakfast 🍳</option>
+                <option value="lunch" selected>Lunch 🥗</option>
+                <option value="dinner">Dinner 🥩</option>
+                <option value="snack">Snack 🍎</option>
+                <option value="drink">Drink 🥤</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label>Servings Count</label>
+              <input type="number" step="0.25" min="0.25" id="log-food-servings-input" class="form-control" value="1.0" oninput="updateFoodMacroPreview()" />
+            </div>
+          </div>
+          <div class="macro-preview-bar" id="selected-food-macro-preview"></div>
+        </div>
+      </div>
+
+      <div id="modal-food-tab-custom" style="display:none">
+        <form onsubmit="handleCreateCustomFood(event)">
+          <div class="grid-2-col">
+            <div class="input-group"><label>Food Name</label><input type="text" id="cf-name" class="form-control" placeholder="e.g. Protein Bar" required /></div>
+            <div class="input-group"><label>Serving Size (g)</label><input type="number" id="cf-serving" class="form-control" value="100" required /></div>
+            <div class="input-group"><label>Calories (kcal)</label><input type="number" step="0.1" id="cf-calories" class="form-control" placeholder="150" required /></div>
+            <div class="input-group"><label>Protein (g)</label><input type="number" step="0.1" id="cf-protein" class="form-control" placeholder="25" required /></div>
+            <div class="input-group"><label>Carbohydrates (g)</label><input type="number" step="0.1" id="cf-carbs" class="form-control" placeholder="10" required /></div>
+            <div class="input-group"><label>Fats (g)</label><input type="number" step="0.1" id="cf-fat" class="form-control" placeholder="2" required /></div>
+          </div>
+          <button type="submit" class="btn btn-emerald btn-full" style="margin-top:1rem">Save Custom Food</button>
+        </form>
+      </div>
+    </div>
+    <div class="modal-footer" id="modal-food-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-food-search')">Cancel</button>
+      <button class="btn btn-accent" id="btn-confirm-log-food" onclick="submitLogFood()" style="display:none">Confirm &amp; Log Food ✓</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- MODAL: WATER LOG                                            -->
+<!-- ============================================================ -->
+<div class="modal-backdrop" id="modal-water-input">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3>💧 Log Custom Water Intake</h3>
+      <button class="modal-close-btn" onclick="closeModal('modal-water-input')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="input-group">
+        <label>Water Volume (ml)</label>
+        <input type="number" step="50" id="water-custom-ml-input" class="form-control" placeholder="e.g. 500" value="500" />
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-water-input')">Cancel</button>
+      <button class="btn btn-accent" onclick="submitCustomWater()">Log Intake ✓</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST NOTIFICATION -->
+<div id="toast-notification" class="toast-card"></div>
+
+<!-- MAIN APPLICATION JS -->
+<script src="/static/js/app.js"></script>
+</body>
+</html>

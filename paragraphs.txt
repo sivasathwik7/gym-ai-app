@@ -1,0 +1,2452 @@
+--- P 0 ---
+"""
+--- P 1 ---
+Rule-based "AI Trainer" analytics engine.
+--- P 2 ---
+
+--- P 3 ---
+Everything here reads real stored data and turns it into plain-language
+--- P 4 ---
+observations — it never invents numbers. This keeps the feature honest and
+--- P 5 ---
+fully offline. If an LLM API key is configured (see services/llm.py), the
+--- P 6 ---
+facts produced here can be handed to a language model to phrase more
+--- P 7 ---
+naturally; the underlying numbers always come from this module.
+--- P 8 ---
+"""
+--- P 9 ---
+from datetime import datetime, timedelta
+--- P 10 ---
+
+--- P 11 ---
+from sqlalchemy import select, func
+--- P 12 ---
+from sqlalchemy.orm import Session
+--- P 13 ---
+
+--- P 14 ---
+from app.models.workout import Workout, WorkoutExercise, WorkoutSet, Exercise, PersonalRecord, WorkoutStatus
+--- P 15 ---
+from app.models.progress import BodyMeasurement
+--- P 16 ---
+from app.models.nutrition import NutritionLog, SleepLog, CardioLog, StepLog
+--- P 17 ---
+from app.models.user import Profile
+--- P 18 ---
+from app.services.calculations import set_volume, epley_1rm
+--- P 19 ---
+
+--- P 20 ---
+
+--- P 21 ---
+def _window(days: int) -> datetime:
+--- P 22 ---
+    return datetime.utcnow() - timedelta(days=days)
+--- P 23 ---
+
+--- P 24 ---
+
+--- P 25 ---
+def weekly_training_summary(db: Session, user_id: int) -> dict:
+--- P 26 ---
+    since = _window(7)
+--- P 27 ---
+    workouts = db.execute(
+--- P 28 ---
+        select(Workout).where(
+--- P 29 ---
+            Workout.user_id == user_id,
+--- P 30 ---
+            Workout.status == WorkoutStatus.completed,
+--- P 31 ---
+            Workout.finished_at >= since,
+--- P 32 ---
+        )
+--- P 33 ---
+    ).scalars().all()
+--- P 34 ---
+
+--- P 35 ---
+    volume_by_muscle: dict[str, float] = {}
+--- P 36 ---
+    total_volume = 0.0
+--- P 37 ---
+    for w in workouts:
+--- P 38 ---
+        for we in w.exercises:
+--- P 39 ---
+            muscle = we.exercise.category.value
+--- P 40 ---
+            for s in we.sets:
+--- P 41 ---
+                vol = set_volume(s.weight_kg, s.reps)
+--- P 42 ---
+                volume_by_muscle[muscle] = volume_by_muscle.get(muscle, 0) + vol
+--- P 43 ---
+                total_volume += vol
+--- P 44 ---
+
+--- P 45 ---
+    most_trained = max(volume_by_muscle, key=volume_by_muscle.get) if volume_by_muscle else None
+--- P 46 ---
+    least_trained = min(volume_by_muscle, key=volume_by_muscle.get) if volume_by_muscle else None
+--- P 47 ---
+
+--- P 48 ---
+    return {
+--- P 49 ---
+        "workouts_completed": len(workouts),
+--- P 50 ---
+        "total_volume_kg": round(total_volume, 1),
+--- P 51 ---
+        "volume_by_muscle": {k: round(v, 1) for k, v in volume_by_muscle.items()},
+--- P 52 ---
+        "most_trained_muscle": most_trained,
+--- P 53 ---
+        "least_trained_muscle": least_trained,
+--- P 54 ---
+    }
+--- P 55 ---
+
+--- P 56 ---
+
+--- P 57 ---
+def weight_trend(db: Session, user_id: int, days: int = 30) -> dict:
+--- P 58 ---
+    since = _window(days)
+--- P 59 ---
+    rows = db.execute(
+--- P 60 ---
+        select(BodyMeasurement)
+--- P 61 ---
+        .where(BodyMeasurement.user_id == user_id, BodyMeasurement.recorded_at >= since,
+--- P 62 ---
+               BodyMeasurement.weight_kg.is_not(None))
+--- P 63 ---
+        .order_by(BodyMeasurement.recorded_at.asc())
+--- P 64 ---
+    ).scalars().all()
+--- P 65 ---
+
+--- P 66 ---
+    if len(rows) < 2:
+--- P 67 ---
+        return {"data_points": len(rows), "change_kg": None, "direction": "insufficient_data"}
+--- P 68 ---
+
+--- P 69 ---
+    change = round(rows[-1].weight_kg - rows[0].weight_kg, 1)
+--- P 70 ---
+    direction = "up" if change > 0 else ("down" if change < 0 else "flat")
+--- P 71 ---
+    return {"data_points": len(rows), "change_kg": change, "direction": direction,
+--- P 72 ---
+            "start_kg": rows[0].weight_kg, "latest_kg": rows[-1].weight_kg}
+--- P 73 ---
+
+--- P 74 ---
+
+--- P 75 ---
+def strength_trend(db: Session, user_id: int, exercise_id: int, days: int = 42) -> dict:
+--- P 76 ---
+    since = _window(days)
+--- P 77 ---
+    sets = db.execute(
+--- P 78 ---
+        select(WorkoutSet)
+--- P 79 ---
+        .join(WorkoutExercise, WorkoutSet.workout_exercise_id == WorkoutExercise.id)
+--- P 80 ---
+        .join(Workout, WorkoutExercise.workout_id == Workout.id)
+--- P 81 ---
+        .where(
+--- P 82 ---
+            Workout.user_id == user_id,
+--- P 83 ---
+            WorkoutExercise.exercise_id == exercise_id,
+--- P 84 ---
+            WorkoutSet.completed_at >= since,
+--- P 85 ---
+            WorkoutSet.weight_kg.is_not(None),
+--- P 86 ---
+            WorkoutSet.reps.is_not(None),
+--- P 87 ---
+        )
+--- P 88 ---
+        .order_by(WorkoutSet.completed_at.asc())
+--- P 89 ---
+    ).scalars().all()
+--- P 90 ---
+
+--- P 91 ---
+    if not sets:
+--- P 92 ---
+        return {"data_points": 0}
+--- P 93 ---
+
+--- P 94 ---
+    est_1rms = [epley_1rm(s.weight_kg, s.reps) for s in sets]
+--- P 95 ---
+    return {
+--- P 96 ---
+        "data_points": len(sets),
+--- P 97 ---
+        "first_est_1rm": est_1rms[0],
+--- P 98 ---
+        "latest_est_1rm": est_1rms[-1],
+--- P 99 ---
+        "pct_change": round(((est_1rms[-1] - est_1rms[0]) / est_1rms[0]) * 100, 1) if est_1rms[0] else None,
+--- P 100 ---
+    }
+--- P 101 ---
+
+--- P 102 ---
+
+--- P 103 ---
+def recovery_flags(db: Session, user_id: int, days: int = 7) -> dict:
+--- P 104 ---
+    since = _window(days)
+--- P 105 ---
+    sleep_rows = db.execute(
+--- P 106 ---
+        select(SleepLog).where(SleepLog.user_id == user_id, SleepLog.logged_date >= since)
+--- P 107 ---
+    ).scalars().all()
+--- P 108 ---
+
+--- P 109 ---
+    flags = []
+--- P 110 ---
+    avg_sleep = None
+--- P 111 ---
+    if sleep_rows:
+--- P 112 ---
+        avg_sleep = round(sum(r.duration_hours for r in sleep_rows) / len(sleep_rows), 1)
+--- P 113 ---
+        if avg_sleep < 6.5:
+--- P 114 ---
+            flags.append("low_average_sleep")
+--- P 115 ---
+        soreness_vals = [r.soreness_rating for r in sleep_rows if r.soreness_rating is not None]
+--- P 116 ---
+        if soreness_vals and (sum(soreness_vals) / len(soreness_vals)) >= 4:
+--- P 117 ---
+            flags.append("high_soreness")
+--- P 118 ---
+        recovery_vals = [r.recovery_rating for r in sleep_rows if r.recovery_rating is not None]
+--- P 119 ---
+        if recovery_vals and (sum(recovery_vals) / len(recovery_vals)) <= 2:
+--- P 120 ---
+            flags.append("low_recovery_rating")
+--- P 121 ---
+
+--- P 122 ---
+    return {"avg_sleep_hours": avg_sleep, "flags": flags, "nights_logged": len(sleep_rows)}
+--- P 123 ---
+
+--- P 124 ---
+
+--- P 125 ---
+def overtraining_check(db: Session, user_id: int, days: int = 7) -> dict:
+--- P 126 ---
+    """Flags a naive overtraining signal: 6+ sessions/week with low logged recovery."""
+--- P 127 ---
+    since = _window(days)
+--- P 128 ---
+    session_count = db.scalar(
+--- P 129 ---
+        select(func.count(Workout.id)).where(
+--- P 130 ---
+            Workout.user_id == user_id, Workout.status == WorkoutStatus.completed, Workout.finished_at >= since
+--- P 131 ---
+        )
+--- P 132 ---
+    ) or 0
+--- P 133 ---
+    recovery = recovery_flags(db, user_id, days)
+--- P 134 ---
+    at_risk = session_count >= 6 and bool(recovery["flags"])
+--- P 135 ---
+    return {"sessions_this_week": session_count, "recovery_flags": recovery["flags"], "overtraining_risk": at_risk}
+--- P 136 ---
+
+--- P 137 ---
+
+--- P 138 ---
+def nutrition_consistency(db: Session, user_id: int, profile: Profile | None, days: int = 7) -> dict:
+--- P 139 ---
+    since = _window(days)
+--- P 140 ---
+    logs = db.execute(
+--- P 141 ---
+        select(NutritionLog).where(NutritionLog.user_id == user_id, NutritionLog.logged_at >= since)
+--- P 142 ---
+    ).scalars().all()
+--- P 143 ---
+
+--- P 144 ---
+    by_day: dict[str, dict] = {}
+--- P 145 ---
+    for log in logs:
+--- P 146 ---
+        day = log.logged_at.date().isoformat()
+--- P 147 ---
+        entry = by_day.setdefault(day, {"calories": 0.0, "protein": 0.0})
+--- P 148 ---
+        scale = log.servings * (log.food.serving_size_g / log.food.serving_size_g)  # servings already scaled
+--- P 149 ---
+        entry["calories"] += log.food.calories * log.servings
+--- P 150 ---
+        entry["protein"] += log.food.protein_g * log.servings
+--- P 151 ---
+
+--- P 152 ---
+    days_logged = len(by_day)
+--- P 153 ---
+    avg_cal = round(sum(d["calories"] for d in by_day.values()) / days_logged, 0) if days_logged else None
+--- P 154 ---
+    avg_protein = round(sum(d["protein"] for d in by_day.values()) / days_logged, 0) if days_logged else None
+--- P 155 ---
+
+--- P 156 ---
+    protein_target = profile.protein_target_g if profile else None
+--- P 157 ---
+    protein_hit_rate = None
+--- P 158 ---
+    if days_logged and protein_target:
+--- P 159 ---
+        hit_days = sum(1 for d in by_day.values() if d["protein"] >= protein_target * 0.9)
+--- P 160 ---
+        protein_hit_rate = round(hit_days / days_logged * 100, 0)
+--- P 161 ---
+
+--- P 162 ---
+    return {
+--- P 163 ---
+        "days_logged": days_logged, "avg_calories": avg_cal, "avg_protein_g": avg_protein,
+--- P 164 ---
+        "protein_target_g": protein_target, "protein_hit_rate_pct": protein_hit_rate,
+--- P 165 ---
+    }
+--- P 166 ---
+
+--- P 167 ---
+
+--- P 168 ---
+def build_daily_ai_summary(db: Session, user_id: int, profile: Profile | None) -> dict:
+--- P 169 ---
+    """
+--- P 170 ---
+    Aggregates the facts above into the structure the /ai/recommendations
+--- P 171 ---
+    endpoint and the dashboard 'AI Coach' card consume. All fields are
+--- P 172 ---
+    derived from real rows for this user; nothing is fabricated.
+--- P 173 ---
+    """
+--- P 174 ---
+    training = weekly_training_summary(db, user_id)
+--- P 175 ---
+    weight = weight_trend(db, user_id)
+--- P 176 ---
+    recovery = recovery_flags(db, user_id)
+--- P 177 ---
+    overtraining = overtraining_check(db, user_id)
+--- P 178 ---
+    nutrition = nutrition_consistency(db, user_id, profile)
+--- P 179 ---
+
+--- P 180 ---
+    messages = []
+--- P 181 ---
+
+--- P 182 ---
+    if training["workouts_completed"] == 0:
+--- P 183 ---
+        messages.append("No completed workouts logged in the last 7 days — consider scheduling your next session.")
+--- P 184 ---
+    else:
+--- P 185 ---
+        messages.append(f"You completed {training['workouts_completed']} workout(s) this week "
+--- P 186 ---
+                         f"with {training['total_volume_kg']} kg of total training volume.")
+--- P 187 ---
+        if training["least_trained_muscle"]:
+--- P 188 ---
+            messages.append(f"{training['least_trained_muscle'].title()} had the lowest training volume this week — "
+--- P 189 ---
+                             "consider giving it more attention.")
+--- P 190 ---
+
+--- P 191 ---
+    if weight["direction"] not in (None, "insufficient_data"):
+--- P 192 ---
+        messages.append(f"Body weight has moved {weight['direction']} by {abs(weight['change_kg'])} kg "
+--- P 193 ---
+                         "over the period tracked.")
+--- P 194 ---
+
+--- P 195 ---
+    if overtraining["overtraining_risk"]:
+--- P 196 ---
+        messages.append("High training frequency combined with low reported recovery — consider a lighter "
+--- P 197 ---
+                         "week or an extra rest day.")
+--- P 198 ---
+
+--- P 199 ---
+    if recovery["avg_sleep_hours"] is not None and recovery["avg_sleep_hours"] < 6.5:
+--- P 200 ---
+        messages.append(f"Average sleep this week was {recovery['avg_sleep_hours']}h, below the "
+--- P 201 ---
+                         "commonly recommended 7-9h range — this can affect recovery and performance.")
+--- P 202 ---
+
+--- P 203 ---
+    if nutrition["days_logged"] == 0:
+--- P 204 ---
+        messages.append("No nutrition logged this week — logging meals will let the coach track your intake.")
+--- P 205 ---
+    elif nutrition["protein_hit_rate_pct"] is not None:
+--- P 206 ---
+        messages.append(f"You hit your protein target on {nutrition['protein_hit_rate_pct']}% of logged days.")
+--- P 207 ---
+
+--- P 208 ---
+    return {
+--- P 209 ---
+        "training": training,
+--- P 210 ---
+        "weight_trend": weight,
+--- P 211 ---
+        "recovery": recovery,
+--- P 212 ---
+        "overtraining": overtraining,
+--- P 213 ---
+        "nutrition": nutrition,
+--- P 214 ---
+        "coach_messages": messages,
+--- P 215 ---
+        "disclaimer": "General fitness guidance based on your logged data — not medical advice.",
+--- P 216 ---
+    }
+--- P 217 ---
+
+--- P 218 ---
+
+--- P 219 ---
+
+--- P 220 ---
+
+--- P 221 ---
+
+--- P 222 ---
+
+--- P 223 ---
+
+--- P 224 ---
+
+--- P 225 ---
+
+--- P 226 ---
+
+--- P 227 ---
+
+--- P 228 ---
+
+--- P 229 ---
+
+--- P 230 ---
+
+--- P 231 ---
+from sqlalchemy import select
+--- P 232 ---
+from sqlalchemy.orm import Session
+--- P 233 ---
+
+--- P 234 ---
+from app.models.workout import WorkoutSet, WorkoutExercise, PersonalRecord, PRCategory
+--- P 235 ---
+from app.services.calculations import epley_1rm, set_volume
+--- P 236 ---
+
+--- P 237 ---
+
+--- P 238 ---
+def check_and_record_prs(db: Session, user_id: int, exercise_id: int, new_set: WorkoutSet) -> list[PersonalRecord]:
+--- P 239 ---
+    """
+--- P 240 ---
+    Call after a set is logged. Compares against the user's historical best
+--- P 241 ---
+    for this exercise across heaviest weight, most reps, highest volume, and
+--- P 242 ---
+    estimated 1RM, and inserts a PersonalRecord row for any category beaten.
+--- P 243 ---
+    Returns the list of newly-created PRs (empty if none).
+--- P 244 ---
+    """
+--- P 245 ---
+    if new_set.weight_kg is None or new_set.reps is None:
+--- P 246 ---
+        return []
+--- P 247 ---
+
+--- P 248 ---
+    new_prs: list[PersonalRecord] = []
+--- P 249 ---
+
+--- P 250 ---
+    candidates = {
+--- P 251 ---
+        PRCategory.heaviest_weight: new_set.weight_kg,
+--- P 252 ---
+        PRCategory.most_reps: float(new_set.reps),
+--- P 253 ---
+        PRCategory.highest_volume: set_volume(new_set.weight_kg, new_set.reps),
+--- P 254 ---
+        PRCategory.estimated_1rm: epley_1rm(new_set.weight_kg, new_set.reps),
+--- P 255 ---
+    }
+--- P 256 ---
+
+--- P 257 ---
+    for category, value in candidates.items():
+--- P 258 ---
+        best = db.execute(
+--- P 259 ---
+            select(PersonalRecord)
+--- P 260 ---
+            .where(
+--- P 261 ---
+                PersonalRecord.user_id == user_id,
+--- P 262 ---
+                PersonalRecord.exercise_id == exercise_id,
+--- P 263 ---
+                PersonalRecord.category == category,
+--- P 264 ---
+            )
+--- P 265 ---
+            .order_by(PersonalRecord.value.desc())
+--- P 266 ---
+            .limit(1)
+--- P 267 ---
+        ).scalar_one_or_none()
+--- P 268 ---
+
+--- P 269 ---
+        if best is None or value > best.value:
+--- P 270 ---
+            pr = PersonalRecord(
+--- P 271 ---
+                user_id=user_id,
+--- P 272 ---
+                exercise_id=exercise_id,
+--- P 273 ---
+                category=category,
+--- P 274 ---
+                value=value,
+--- P 275 ---
+                previous_value=best.value if best else None,
+--- P 276 ---
+            )
+--- P 277 ---
+            db.add(pr)
+--- P 278 ---
+            new_prs.append(pr)
+--- P 279 ---
+
+--- P 280 ---
+    if new_prs:
+--- P 281 ---
+        db.commit()
+--- P 282 ---
+        for pr in new_prs:
+--- P 283 ---
+            db.refresh(pr)
+--- P 284 ---
+
+--- P 285 ---
+    return new_prs
+--- P 286 ---
+
+--- P 287 ---
+
+--- P 288 ---
+
+--- P 289 ---
+
+--- P 290 ---
+
+--- P 291 ---
+
+--- P 292 ---
+
+--- P 293 ---
+
+--- P 294 ---
+
+--- P 295 ---
+
+--- P 296 ---
+
+--- P 297 ---
+
+--- P 298 ---
+
+--- P 299 ---
+
+--- P 300 ---
+
+--- P 301 ---
+
+--- P 302 ---
+
+--- P 303 ---
+
+--- P 304 ---
+"""
+--- P 305 ---
+All numeric fitness formulas live here in one place, documented, so they're
+--- P 306 ---
+easy to audit. These are widely-used population-level estimates, NOT medical
+--- P 307 ---
+measurements — every consumer of this module should present results as such.
+--- P 308 ---
+"""
+--- P 309 ---
+
+--- P 310 ---
+from app.models.user import Gender, ActivityLevel, Goal
+--- P 311 ---
+
+--- P 312 ---
+ACTIVITY_MULTIPLIERS = {
+--- P 313 ---
+    ActivityLevel.sedentary: 1.2,
+--- P 314 ---
+    ActivityLevel.light: 1.375,
+--- P 315 ---
+    ActivityLevel.moderate: 1.55,
+--- P 316 ---
+    ActivityLevel.active: 1.725,
+--- P 317 ---
+    ActivityLevel.very_active: 1.9,
+--- P 318 ---
+}
+--- P 319 ---
+
+--- P 320 ---
+# kcal/day adjustment applied to TDEE depending on goal
+--- P 321 ---
+GOAL_CALORIE_ADJUSTMENT = {
+--- P 322 ---
+    Goal.weight_loss: -500,
+--- P 323 ---
+    Goal.fat_loss: -400,
+--- P 324 ---
+    Goal.muscle_gain: 300,
+--- P 325 ---
+    Goal.strength_gain: 200,
+--- P 326 ---
+    Goal.body_recomposition: -150,
+--- P 327 ---
+    Goal.general_fitness: 0,
+--- P 328 ---
+    Goal.endurance: 100,
+--- P 329 ---
+}
+--- P 330 ---
+
+--- P 331 ---
+# grams of protein per kg bodyweight, by goal
+--- P 332 ---
+GOAL_PROTEIN_PER_KG = {
+--- P 333 ---
+    Goal.weight_loss: 2.0,
+--- P 334 ---
+    Goal.fat_loss: 2.0,
+--- P 335 ---
+    Goal.muscle_gain: 1.8,
+--- P 336 ---
+    Goal.strength_gain: 1.8,
+--- P 337 ---
+    Goal.body_recomposition: 2.0,
+--- P 338 ---
+    Goal.general_fitness: 1.4,
+--- P 339 ---
+    Goal.endurance: 1.4,
+--- P 340 ---
+}
+--- P 341 ---
+
+--- P 342 ---
+
+--- P 343 ---
+def calculate_bmi(weight_kg: float, height_cm: float) -> float:
+--- P 344 ---
+    height_m = height_cm / 100
+--- P 345 ---
+    return round(weight_kg / (height_m ** 2), 1)
+--- P 346 ---
+
+--- P 347 ---
+
+--- P 348 ---
+def calculate_bmr(weight_kg: float, height_cm: float, age: int, gender: Gender | None) -> float:
+--- P 349 ---
+    """Mifflin-St Jeor equation."""
+--- P 350 ---
+    base = (10 * weight_kg) + (6.25 * height_cm) - (5 * age)
+--- P 351 ---
+    if gender == Gender.male:
+--- P 352 ---
+        return round(base + 5, 0)
+--- P 353 ---
+    if gender == Gender.female:
+--- P 354 ---
+        return round(base - 161, 0)
+--- P 355 ---
+    # Unknown/other: average the male/female offset
+--- P 356 ---
+    return round(base - 78, 0)
+--- P 357 ---
+
+--- P 358 ---
+
+--- P 359 ---
+def calculate_tdee(bmr: float, activity_level: ActivityLevel | None) -> float:
+--- P 360 ---
+    multiplier = ACTIVITY_MULTIPLIERS.get(activity_level, 1.375)
+--- P 361 ---
+    return round(bmr * multiplier, 0)
+--- P 362 ---
+
+--- P 363 ---
+
+--- P 364 ---
+def calculate_calorie_target(tdee: float, goal: Goal | None) -> float:
+--- P 365 ---
+    adjustment = GOAL_CALORIE_ADJUSTMENT.get(goal, 0)
+--- P 366 ---
+    return max(1200, round(tdee + adjustment, 0))
+--- P 367 ---
+
+--- P 368 ---
+
+--- P 369 ---
+def calculate_protein_target(weight_kg: float, goal: Goal | None) -> float:
+--- P 370 ---
+    per_kg = GOAL_PROTEIN_PER_KG.get(goal, 1.6)
+--- P 371 ---
+    return round(weight_kg * per_kg, 0)
+--- P 372 ---
+
+--- P 373 ---
+
+--- P 374 ---
+def calculate_all_metrics(weight_kg: float | None, height_cm: float | None, age: int | None,
+--- P 375 ---
+                           gender: Gender | None, activity_level: ActivityLevel | None,
+--- P 376 ---
+                           goal: Goal | None) -> dict:
+--- P 377 ---
+    """Returns None for any metric whose required inputs are missing."""
+--- P 378 ---
+    result = {"bmi": None, "bmr": None, "tdee": None, "calorie_target": None, "protein_target_g": None}
+--- P 379 ---
+    if weight_kg and height_cm:
+--- P 380 ---
+        result["bmi"] = calculate_bmi(weight_kg, height_cm)
+--- P 381 ---
+    if weight_kg and height_cm and age:
+--- P 382 ---
+        bmr = calculate_bmr(weight_kg, height_cm, age, gender)
+--- P 383 ---
+        result["bmr"] = bmr
+--- P 384 ---
+        tdee = calculate_tdee(bmr, activity_level)
+--- P 385 ---
+        result["tdee"] = tdee
+--- P 386 ---
+        result["calorie_target"] = calculate_calorie_target(tdee, goal)
+--- P 387 ---
+    if weight_kg:
+--- P 388 ---
+        result["protein_target_g"] = calculate_protein_target(weight_kg, goal)
+--- P 389 ---
+    return result
+--- P 390 ---
+
+--- P 391 ---
+
+--- P 392 ---
+def epley_1rm(weight_kg: float, reps: int) -> float:
+--- P 393 ---
+    """Estimated one-rep max via the Epley formula. Exact at reps=1."""
+--- P 394 ---
+    if reps <= 1:
+--- P 395 ---
+        return round(weight_kg, 1)
+--- P 396 ---
+    return round(weight_kg * (1 + reps / 30), 1)
+--- P 397 ---
+
+--- P 398 ---
+
+--- P 399 ---
+def set_volume(weight_kg: float | None, reps: int | None) -> float:
+--- P 400 ---
+    return round((weight_kg or 0) * (reps or 0), 1)
+--- P 401 ---
+
+--- P 402 ---
+
+--- P 403 ---
+
+--- P 404 ---
+
+--- P 405 ---
+
+--- P 406 ---
+
+--- P 407 ---
+
+--- P 408 ---
+
+--- P 409 ---
+
+--- P 410 ---
+
+--- P 411 ---
+
+--- P 412 ---
+from datetime import datetime
+--- P 413 ---
+
+--- P 414 ---
+from pydantic import BaseModel, EmailStr, Field
+--- P 415 ---
+
+--- P 416 ---
+from app.models.user import Gender, FitnessLevel, Goal, ActivityLevel
+--- P 417 ---
+
+--- P 418 ---
+
+--- P 419 ---
+class UserRegister(BaseModel):
+--- P 420 ---
+    email: EmailStr
+--- P 421 ---
+    password: str = Field(min_length=8, max_length=128)
+--- P 422 ---
+
+--- P 423 ---
+
+--- P 424 ---
+class UserLogin(BaseModel):
+--- P 425 ---
+    email: EmailStr
+--- P 426 ---
+    password: str
+--- P 427 ---
+
+--- P 428 ---
+
+--- P 429 ---
+class TokenPair(BaseModel):
+--- P 430 ---
+    access_token: str
+--- P 431 ---
+    refresh_token: str
+--- P 432 ---
+    token_type: str = "bearer"
+--- P 433 ---
+
+--- P 434 ---
+
+--- P 435 ---
+class RefreshRequest(BaseModel):
+--- P 436 ---
+    refresh_token: str
+--- P 437 ---
+
+--- P 438 ---
+
+--- P 439 ---
+class ChangePassword(BaseModel):
+--- P 440 ---
+    current_password: str
+--- P 441 ---
+    new_password: str = Field(min_length=8, max_length=128)
+--- P 442 ---
+
+--- P 443 ---
+
+--- P 444 ---
+class ForgotPassword(BaseModel):
+--- P 445 ---
+    email: EmailStr
+--- P 446 ---
+
+--- P 447 ---
+
+--- P 448 ---
+class ResetPassword(BaseModel):
+--- P 449 ---
+    token: str
+--- P 450 ---
+    new_password: str = Field(min_length=8, max_length=128)
+--- P 451 ---
+
+--- P 452 ---
+
+--- P 453 ---
+class ProfileOut(BaseModel):
+--- P 454 ---
+    name: str | None = None
+--- P 455 ---
+    age: int | None = None
+--- P 456 ---
+    gender: Gender | None = None
+--- P 457 ---
+    height_cm: float | None = None
+--- P 458 ---
+    weight_kg: float | None = None
+--- P 459 ---
+    fitness_level: FitnessLevel | None = None
+--- P 460 ---
+    training_experience_years: float | None = None
+--- P 461 ---
+    goal: Goal | None = None
+--- P 462 ---
+    target_weight_kg: float | None = None
+--- P 463 ---
+    preferred_workout_days: int | None = None
+--- P 464 ---
+    available_equipment: str | None = None
+--- P 465 ---
+    dietary_preference: str | None = None
+--- P 466 ---
+    activity_level: ActivityLevel | None = None
+--- P 467 ---
+    sleep_hours_avg: float | None = None
+--- P 468 ---
+    injuries_limitations: str | None = None
+--- P 469 ---
+    gym_membership: str | None = None
+--- P 470 ---
+    bmi: float | None = None
+--- P 471 ---
+    bmr: float | None = None
+--- P 472 ---
+    tdee: float | None = None
+--- P 473 ---
+    calorie_target: float | None = None
+--- P 474 ---
+    protein_target_g: float | None = None
+--- P 475 ---
+
+--- P 476 ---
+    model_config = {"from_attributes": True}
+--- P 477 ---
+
+--- P 478 ---
+
+--- P 479 ---
+class ProfileUpdate(BaseModel):
+--- P 480 ---
+    name: str | None = None
+--- P 481 ---
+    age: int | None = None
+--- P 482 ---
+    gender: Gender | None = None
+--- P 483 ---
+    height_cm: float | None = None
+--- P 484 ---
+    weight_kg: float | None = None
+--- P 485 ---
+    fitness_level: FitnessLevel | None = None
+--- P 486 ---
+    training_experience_years: float | None = None
+--- P 487 ---
+    goal: Goal | None = None
+--- P 488 ---
+    target_weight_kg: float | None = None
+--- P 489 ---
+    preferred_workout_days: int | None = None
+--- P 490 ---
+    available_equipment: str | None = None
+--- P 491 ---
+    dietary_preference: str | None = None
+--- P 492 ---
+    activity_level: ActivityLevel | None = None
+--- P 493 ---
+    sleep_hours_avg: float | None = None
+--- P 494 ---
+    injuries_limitations: str | None = None
+--- P 495 ---
+    gym_membership: str | None = None
+--- P 496 ---
+
+--- P 497 ---
+
+--- P 498 ---
+class UserOut(BaseModel):
+--- P 499 ---
+    id: int
+--- P 500 ---
+    email: EmailStr
+--- P 501 ---
+    role: str
+--- P 502 ---
+    onboarding_complete: bool
+--- P 503 ---
+    created_at: datetime
+--- P 504 ---
+    profile: ProfileOut | None = None
+--- P 505 ---
+
+--- P 506 ---
+    model_config = {"from_attributes": True}
+--- P 507 ---
+
+--- P 508 ---
+
+--- P 509 ---
+class OnboardingRequest(ProfileUpdate):
+--- P 510 ---
+    """Same fields as profile update; onboarding just also flips the completion flag."""
+--- P 511 ---
+    Pass
+--- P 512 ---
+
+--- P 513 ---
+
+--- P 514 ---
+
+--- P 515 ---
+
+--- P 516 ---
+
+--- P 517 ---
+
+--- P 518 ---
+
+--- P 519 ---
+from datetime import datetime
+--- P 520 ---
+
+--- P 521 ---
+from pydantic import BaseModel
+--- P 522 ---
+
+--- P 523 ---
+from app.models.workout import MuscleCategory, Difficulty, SetType, WorkoutStatus, PRCategory
+--- P 524 ---
+
+--- P 525 ---
+
+--- P 526 ---
+class ExerciseOut(BaseModel):
+--- P 527 ---
+    id: int
+--- P 528 ---
+    name: str
+--- P 529 ---
+    category: MuscleCategory
+--- P 530 ---
+    secondary_muscles: str | None = None
+--- P 531 ---
+    equipment: str | None = None
+--- P 532 ---
+    difficulty: Difficulty
+--- P 533 ---
+    instructions: str | None = None
+--- P 534 ---
+    form_tips: str | None = None
+--- P 535 ---
+    common_mistakes: str | None = None
+--- P 536 ---
+    recommended_rep_range: str | None = None
+--- P 537 ---
+    is_cardio: bool
+--- P 538 ---
+
+--- P 539 ---
+    model_config = {"from_attributes": True}
+--- P 540 ---
+
+--- P 541 ---
+
+--- P 542 ---
+class ExerciseCreate(BaseModel):
+--- P 543 ---
+    name: str
+--- P 544 ---
+    category: MuscleCategory
+--- P 545 ---
+    secondary_muscles: str | None = None
+--- P 546 ---
+    equipment: str | None = None
+--- P 547 ---
+    difficulty: Difficulty = Difficulty.beginner
+--- P 548 ---
+    instructions: str | None = None
+--- P 549 ---
+    form_tips: str | None = None
+--- P 550 ---
+    common_mistakes: str | None = None
+--- P 551 ---
+    recommended_rep_range: str | None = None
+--- P 552 ---
+    is_cardio: bool = False
+--- P 553 ---
+
+--- P 554 ---
+
+--- P 555 ---
+class SetCreate(BaseModel):
+--- P 556 ---
+    weight_kg: float | None = None
+--- P 557 ---
+    reps: int | None = None
+--- P 558 ---
+    rpe: float | None = None
+--- P 559 ---
+    set_type: SetType = SetType.working_set
+--- P 560 ---
+    rest_seconds: int | None = None
+--- P 561 ---
+    notes: str | None = None
+--- P 562 ---
+
+--- P 563 ---
+
+--- P 564 ---
+class SetOut(SetCreate):
+--- P 565 ---
+    id: int
+--- P 566 ---
+    set_number: int
+--- P 567 ---
+    completed_at: datetime
+--- P 568 ---
+
+--- P 569 ---
+    model_config = {"from_attributes": True}
+--- P 570 ---
+
+--- P 571 ---
+
+--- P 572 ---
+class WorkoutExerciseCreate(BaseModel):
+--- P 573 ---
+    exercise_id: int
+--- P 574 ---
+    order_index: int = 0
+--- P 575 ---
+
+--- P 576 ---
+
+--- P 577 ---
+class WorkoutExerciseOut(BaseModel):
+--- P 578 ---
+    id: int
+--- P 579 ---
+    exercise: ExerciseOut
+--- P 580 ---
+    order_index: int
+--- P 581 ---
+    sets: list[SetOut] = []
+--- P 582 ---
+
+--- P 583 ---
+    model_config = {"from_attributes": True}
+--- P 584 ---
+
+--- P 585 ---
+
+--- P 586 ---
+class WorkoutCreate(BaseModel):
+--- P 587 ---
+    name: str
+--- P 588 ---
+    scheduled_date: datetime | None = None
+--- P 589 ---
+    notes: str | None = None
+--- P 590 ---
+    exercises: list[WorkoutExerciseCreate] = []
+--- P 591 ---
+
+--- P 592 ---
+
+--- P 593 ---
+class WorkoutOut(BaseModel):
+--- P 594 ---
+    id: int
+--- P 595 ---
+    name: str
+--- P 596 ---
+    scheduled_date: datetime | None
+--- P 597 ---
+    started_at: datetime | None
+--- P 598 ---
+    finished_at: datetime | None
+--- P 599 ---
+    status: WorkoutStatus
+--- P 600 ---
+    notes: str | None
+--- P 601 ---
+    exercises: list[WorkoutExerciseOut] = []
+--- P 602 ---
+
+--- P 603 ---
+    model_config = {"from_attributes": True}
+--- P 604 ---
+
+--- P 605 ---
+
+--- P 606 ---
+class PersonalRecordOut(BaseModel):
+--- P 607 ---
+    id: int
+--- P 608 ---
+    exercise: ExerciseOut
+--- P 609 ---
+    category: PRCategory
+--- P 610 ---
+    value: float
+--- P 611 ---
+    previous_value: float | None
+--- P 612 ---
+    achieved_at: datetime
+--- P 613 ---
+
+--- P 614 ---
+    model_config = {"from_attributes": True}
+--- P 615 ---
+
+--- P 616 ---
+
+--- P 617 ---
+
+--- P 618 ---
+
+--- P 619 ---
+
+--- P 620 ---
+
+--- P 621 ---
+
+--- P 622 ---
+
+--- P 623 ---
+
+--- P 624 ---
+
+--- P 625 ---
+
+--- P 626 ---
+
+--- P 627 ---
+
+--- P 628 ---
+
+--- P 629 ---
+
+--- P 630 ---
+
+--- P 631 ---
+from datetime import datetime
+--- P 632 ---
+
+--- P 633 ---
+from pydantic import BaseModel
+--- P 634 ---
+
+--- P 635 ---
+from app.models.nutrition import MealType, CardioType
+--- P 636 ---
+
+--- P 637 ---
+
+--- P 638 ---
+class BodyMeasurementCreate(BaseModel):
+--- P 639 ---
+    recorded_at: datetime | None = None
+--- P 640 ---
+    weight_kg: float | None = None
+--- P 641 ---
+    body_fat_pct: float | None = None
+--- P 642 ---
+    waist_cm: float | None = None
+--- P 643 ---
+    chest_cm: float | None = None
+--- P 644 ---
+    hips_cm: float | None = None
+--- P 645 ---
+    neck_cm: float | None = None
+--- P 646 ---
+    left_arm_cm: float | None = None
+--- P 647 ---
+    right_arm_cm: float | None = None
+--- P 648 ---
+    left_thigh_cm: float | None = None
+--- P 649 ---
+    right_thigh_cm: float | None = None
+--- P 650 ---
+    calf_cm: float | None = None
+--- P 651 ---
+
+--- P 652 ---
+
+--- P 653 ---
+class BodyMeasurementOut(BodyMeasurementCreate):
+--- P 654 ---
+    id: int
+--- P 655 ---
+    recorded_at: datetime
+--- P 656 ---
+
+--- P 657 ---
+    model_config = {"from_attributes": True}
+--- P 658 ---
+
+--- P 659 ---
+
+--- P 660 ---
+class FoodCreate(BaseModel):
+--- P 661 ---
+    name: str
+--- P 662 ---
+    serving_size_g: float = 100.0
+--- P 663 ---
+    calories: float
+--- P 664 ---
+    protein_g: float = 0
+--- P 665 ---
+    carbs_g: float = 0
+--- P 666 ---
+    fat_g: float = 0
+--- P 667 ---
+    fiber_g: float = 0
+--- P 668 ---
+
+--- P 669 ---
+
+--- P 670 ---
+class FoodOut(FoodCreate):
+--- P 671 ---
+    id: int
+--- P 672 ---
+
+--- P 673 ---
+    model_config = {"from_attributes": True}
+--- P 674 ---
+
+--- P 675 ---
+
+--- P 676 ---
+class NutritionLogCreate(BaseModel):
+--- P 677 ---
+    food_id: int
+--- P 678 ---
+    meal_type: MealType
+--- P 679 ---
+    servings: float = 1.0
+--- P 680 ---
+    logged_at: datetime | None = None
+--- P 681 ---
+
+--- P 682 ---
+
+--- P 683 ---
+class NutritionLogOut(BaseModel):
+--- P 684 ---
+    id: int
+--- P 685 ---
+    food: FoodOut
+--- P 686 ---
+    meal_type: MealType
+--- P 687 ---
+    servings: float
+--- P 688 ---
+    logged_at: datetime
+--- P 689 ---
+
+--- P 690 ---
+    model_config = {"from_attributes": True}
+--- P 691 ---
+
+--- P 692 ---
+
+--- P 693 ---
+class WaterLogCreate(BaseModel):
+--- P 694 ---
+    amount_ml: float
+--- P 695 ---
+    logged_at: datetime | None = None
+--- P 696 ---
+
+--- P 697 ---
+
+--- P 698 ---
+class WaterLogOut(WaterLogCreate):
+--- P 699 ---
+    id: int
+--- P 700 ---
+    logged_at: datetime
+--- P 701 ---
+
+--- P 702 ---
+    model_config = {"from_attributes": True}
+--- P 703 ---
+
+--- P 704 ---
+
+--- P 705 ---
+class CardioLogCreate(BaseModel):
+--- P 706 ---
+    activity_type: CardioType
+--- P 707 ---
+    duration_min: float
+--- P 708 ---
+    distance_km: float | None = None
+--- P 709 ---
+    calories_burned: float | None = None
+--- P 710 ---
+    avg_heart_rate: int | None = None
+--- P 711 ---
+    logged_at: datetime | None = None
+--- P 712 ---
+
+--- P 713 ---
+
+--- P 714 ---
+class CardioLogOut(CardioLogCreate):
+--- P 715 ---
+    id: int
+--- P 716 ---
+    logged_at: datetime
+--- P 717 ---
+
+--- P 718 ---
+    model_config = {"from_attributes": True}
+--- P 719 ---
+
+--- P 720 ---
+
+--- P 721 ---
+class StepLogCreate(BaseModel):
+--- P 722 ---
+    steps: int
+--- P 723 ---
+    logged_date: datetime | None = None
+--- P 724 ---
+
+--- P 725 ---
+
+--- P 726 ---
+class StepLogOut(StepLogCreate):
+--- P 727 ---
+    id: int
+--- P 728 ---
+    logged_date: datetime
+--- P 729 ---
+
+--- P 730 ---
+    model_config = {"from_attributes": True}
+--- P 731 ---
+
+--- P 732 ---
+
+--- P 733 ---
+class SleepLogCreate(BaseModel):
+--- P 734 ---
+    duration_hours: float
+--- P 735 ---
+    quality_rating: int | None = None
+--- P 736 ---
+    resting_heart_rate: int | None = None
+--- P 737 ---
+    recovery_rating: int | None = None
+--- P 738 ---
+    soreness_rating: int | None = None
+--- P 739 ---
+    logged_date: datetime | None = None
+--- P 740 ---
+
+--- P 741 ---
+
+--- P 742 ---
+class SleepLogOut(SleepLogCreate):
+--- P 743 ---
+    id: int
+--- P 744 ---
+    logged_date: datetime
+--- P 745 ---
+
+--- P 746 ---
+    model_config = {"from_attributes": True}
+--- P 747 ---
+
+--- P 748 ---
+
+--- P 749 ---
+
+--- P 750 ---
+
+--- P 751 ---
+
+--- P 752 ---
+
+--- P 753 ---
+
+--- P 754 ---
+
+--- P 755 ---
+
+--- P 756 ---
+
+--- P 757 ---
+
+--- P 758 ---
+
+--- P 759 ---
+
+--- P 760 ---
+
+--- P 761 ---
+
+--- P 762 ---
+import enum
+--- P 763 ---
+from datetime import datetime
+--- P 764 ---
+
+--- P 765 ---
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, Enum, Float, Integer, Text
+--- P 766 ---
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+--- P 767 ---
+
+--- P 768 ---
+from app.database import Base
+--- P 769 ---
+
+--- P 770 ---
+
+--- P 771 ---
+class UserRole(str, enum.Enum):
+--- P 772 ---
+    user = "user"
+--- P 773 ---
+    trainer = "trainer"
+--- P 774 ---
+    admin = "admin"
+--- P 775 ---
+
+--- P 776 ---
+
+--- P 777 ---
+class Gender(str, enum.Enum):
+--- P 778 ---
+    male = "male"
+--- P 779 ---
+    female = "female"
+--- P 780 ---
+    other = "other"
+--- P 781 ---
+    prefer_not_to_say = "prefer_not_to_say"
+--- P 782 ---
+
+--- P 783 ---
+
+--- P 784 ---
+class FitnessLevel(str, enum.Enum):
+--- P 785 ---
+    beginner = "beginner"
+--- P 786 ---
+    intermediate = "intermediate"
+--- P 787 ---
+    advanced = "advanced"
+--- P 788 ---
+
+--- P 789 ---
+
+--- P 790 ---
+class Goal(str, enum.Enum):
+--- P 791 ---
+    weight_loss = "weight_loss"
+--- P 792 ---
+    muscle_gain = "muscle_gain"
+--- P 793 ---
+    fat_loss = "fat_loss"
+--- P 794 ---
+    strength_gain = "strength_gain"
+--- P 795 ---
+    body_recomposition = "body_recomposition"
+--- P 796 ---
+    general_fitness = "general_fitness"
+--- P 797 ---
+    endurance = "endurance"
+--- P 798 ---
+
+--- P 799 ---
+
+--- P 800 ---
+class ActivityLevel(str, enum.Enum):
+--- P 801 ---
+    sedentary = "sedentary"
+--- P 802 ---
+    light = "light"
+--- P 803 ---
+    moderate = "moderate"
+--- P 804 ---
+    active = "active"
+--- P 805 ---
+    very_active = "very_active"
+--- P 806 ---
+
+--- P 807 ---
+
+--- P 808 ---
+class User(Base):
+--- P 809 ---
+    __tablename__ = "users"
+--- P 810 ---
+
+--- P 811 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 812 ---
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+--- P 813 ---
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+--- P 814 ---
+    role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.user, nullable=False)
+--- P 815 ---
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+--- P 816 ---
+    onboarding_complete: Mapped[bool] = mapped_column(Boolean, default=False)
+--- P 817 ---
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+--- P 818 ---
+
+--- P 819 ---
+    profile: Mapped["Profile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
+--- P 820 ---
+
+--- P 821 ---
+    def __repr__(self) -> str:
+--- P 822 ---
+        return f"<User {self.email}>"
+--- P 823 ---
+
+--- P 824 ---
+
+--- P 825 ---
+class Profile(Base):
+--- P 826 ---
+    __tablename__ = "profiles"
+--- P 827 ---
+
+--- P 828 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 829 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, nullable=False)
+--- P 830 ---
+
+--- P 831 ---
+    name: Mapped[str | None] = mapped_column(String(120))
+--- P 832 ---
+    age: Mapped[int | None] = mapped_column(Integer)
+--- P 833 ---
+    gender: Mapped[Gender | None] = mapped_column(Enum(Gender))
+--- P 834 ---
+    height_cm: Mapped[float | None] = mapped_column(Float)
+--- P 835 ---
+    weight_kg: Mapped[float | None] = mapped_column(Float)
+--- P 836 ---
+    fitness_level: Mapped[FitnessLevel | None] = mapped_column(Enum(FitnessLevel))
+--- P 837 ---
+    training_experience_years: Mapped[float | None] = mapped_column(Float)
+--- P 838 ---
+    goal: Mapped[Goal | None] = mapped_column(Enum(Goal))
+--- P 839 ---
+    target_weight_kg: Mapped[float | None] = mapped_column(Float)
+--- P 840 ---
+    preferred_workout_days: Mapped[int | None] = mapped_column(Integer)  # per week
+--- P 841 ---
+    available_equipment: Mapped[str | None] = mapped_column(String(255))  # comma separated
+--- P 842 ---
+    dietary_preference: Mapped[str | None] = mapped_column(String(120))
+--- P 843 ---
+    activity_level: Mapped[ActivityLevel | None] = mapped_column(Enum(ActivityLevel))
+--- P 844 ---
+    sleep_hours_avg: Mapped[float | None] = mapped_column(Float)
+--- P 845 ---
+    injuries_limitations: Mapped[str | None] = mapped_column(Text)
+--- P 846 ---
+    gym_membership: Mapped[str | None] = mapped_column(String(255))
+--- P 847 ---
+
+--- P 848 ---
+    # Derived / cached metrics from onboarding, recalculated as data changes
+--- P 849 ---
+    bmi: Mapped[float | None] = mapped_column(Float)
+--- P 850 ---
+    bmr: Mapped[float | None] = mapped_column(Float)
+--- P 851 ---
+    tdee: Mapped[float | None] = mapped_column(Float)
+--- P 852 ---
+    calorie_target: Mapped[float | None] = mapped_column(Float)
+--- P 853 ---
+    protein_target_g: Mapped[float | None] = mapped_column(Float)
+--- P 854 ---
+
+--- P 855 ---
+    user: Mapped["User"] = relationship(back_populates="profile")
+--- P 856 ---
+
+--- P 857 ---
+
+--- P 858 ---
+
+--- P 859 ---
+
+--- P 860 ---
+
+--- P 861 ---
+
+--- P 862 ---
+
+--- P 863 ---
+
+--- P 864 ---
+
+--- P 865 ---
+
+--- P 866 ---
+
+--- P 867 ---
+
+--- P 868 ---
+
+--- P 869 ---
+
+--- P 870 ---
+
+--- P 871 ---
+
+--- P 872 ---
+
+--- P 873 ---
+
+--- P 874 ---
+
+--- P 875 ---
+import enum
+--- P 876 ---
+from datetime import datetime
+--- P 877 ---
+
+--- P 878 ---
+from sqlalchemy import String, Float, Integer, Text, DateTime, ForeignKey, Enum, Boolean
+--- P 879 ---
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+--- P 880 ---
+
+--- P 881 ---
+from app.database import Base
+--- P 882 ---
+
+--- P 883 ---
+
+--- P 884 ---
+class MuscleCategory(str, enum.Enum):
+--- P 885 ---
+    chest = "chest"
+--- P 886 ---
+    back = "back"
+--- P 887 ---
+    shoulders = "shoulders"
+--- P 888 ---
+    biceps = "biceps"
+--- P 889 ---
+    triceps = "triceps"
+--- P 890 ---
+    forearms = "forearms"
+--- P 891 ---
+    legs = "legs"
+--- P 892 ---
+    glutes = "glutes"
+--- P 893 ---
+    calves = "calves"
+--- P 894 ---
+    abs = "abs"
+--- P 895 ---
+    cardio = "cardio"
+--- P 896 ---
+
+--- P 897 ---
+
+--- P 898 ---
+class Difficulty(str, enum.Enum):
+--- P 899 ---
+    beginner = "beginner"
+--- P 900 ---
+    intermediate = "intermediate"
+--- P 901 ---
+    advanced = "advanced"
+--- P 902 ---
+
+--- P 903 ---
+
+--- P 904 ---
+class SetType(str, enum.Enum):
+--- P 905 ---
+    warm_up = "warm_up"
+--- P 906 ---
+    working_set = "working_set"
+--- P 907 ---
+    drop_set = "drop_set"
+--- P 908 ---
+    failure_set = "failure_set"
+--- P 909 ---
+    superset = "superset"
+--- P 910 ---
+    back_off_set = "back_off_set"
+--- P 911 ---
+
+--- P 912 ---
+
+--- P 913 ---
+class Exercise(Base):
+--- P 914 ---
+    __tablename__ = "exercises"
+--- P 915 ---
+
+--- P 916 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 917 ---
+    name: Mapped[str] = mapped_column(String(150), unique=True, nullable=False, index=True)
+--- P 918 ---
+    category: Mapped[MuscleCategory] = mapped_column(Enum(MuscleCategory), nullable=False)
+--- P 919 ---
+    secondary_muscles: Mapped[str | None] = mapped_column(String(255))  # comma separated
+--- P 920 ---
+    equipment: Mapped[str | None] = mapped_column(String(120))
+--- P 921 ---
+    difficulty: Mapped[Difficulty] = mapped_column(Enum(Difficulty), default=Difficulty.beginner)
+--- P 922 ---
+    instructions: Mapped[str | None] = mapped_column(Text)
+--- P 923 ---
+    form_tips: Mapped[str | None] = mapped_column(Text)
+--- P 924 ---
+    common_mistakes: Mapped[str | None] = mapped_column(Text)
+--- P 925 ---
+    recommended_rep_range: Mapped[str | None] = mapped_column(String(30))  # e.g. "8-12"
+--- P 926 ---
+    is_cardio: Mapped[bool] = mapped_column(Boolean, default=False)
+--- P 927 ---
+
+--- P 928 ---
+
+--- P 929 ---
+class WorkoutStatus(str, enum.Enum):
+--- P 930 ---
+    planned = "planned"
+--- P 931 ---
+    in_progress = "in_progress"
+--- P 932 ---
+    completed = "completed"
+--- P 933 ---
+    skipped = "skipped"
+--- P 934 ---
+
+--- P 935 ---
+
+--- P 936 ---
+class Workout(Base):
+--- P 937 ---
+    __tablename__ = "workouts"
+--- P 938 ---
+
+--- P 939 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 940 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 941 ---
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+--- P 942 ---
+    scheduled_date: Mapped[datetime | None] = mapped_column(DateTime)
+--- P 943 ---
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+--- P 944 ---
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+--- P 945 ---
+    status: Mapped[WorkoutStatus] = mapped_column(Enum(WorkoutStatus), default=WorkoutStatus.planned)
+--- P 946 ---
+    notes: Mapped[str | None] = mapped_column(Text)
+--- P 947 ---
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+--- P 948 ---
+
+--- P 949 ---
+    exercises: Mapped[list["WorkoutExercise"]] = relationship(
+--- P 950 ---
+        back_populates="workout", cascade="all, delete-orphan", order_by="WorkoutExercise.order_index"
+--- P 951 ---
+    )
+--- P 952 ---
+
+--- P 953 ---
+
+--- P 954 ---
+class WorkoutExercise(Base):
+--- P 955 ---
+    __tablename__ = "workout_exercises"
+--- P 956 ---
+
+--- P 957 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 958 ---
+    workout_id: Mapped[int] = mapped_column(ForeignKey("workouts.id"), nullable=False, index=True)
+--- P 959 ---
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id"), nullable=False)
+--- P 960 ---
+    order_index: Mapped[int] = mapped_column(Integer, default=0)
+--- P 961 ---
+
+--- P 962 ---
+    workout: Mapped["Workout"] = relationship(back_populates="exercises")
+--- P 963 ---
+    exercise: Mapped["Exercise"] = relationship()
+--- P 964 ---
+    sets: Mapped[list["WorkoutSet"]] = relationship(back_populates="workout_exercise", cascade="all, delete-orphan")
+--- P 965 ---
+
+--- P 966 ---
+
+--- P 967 ---
+class WorkoutSet(Base):
+--- P 968 ---
+    __tablename__ = "workout_sets"
+--- P 969 ---
+
+--- P 970 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 971 ---
+    workout_exercise_id: Mapped[int] = mapped_column(ForeignKey("workout_exercises.id"), nullable=False, index=True)
+--- P 972 ---
+    set_number: Mapped[int] = mapped_column(Integer, nullable=False)
+--- P 973 ---
+    weight_kg: Mapped[float | None] = mapped_column(Float)
+--- P 974 ---
+    reps: Mapped[int | None] = mapped_column(Integer)
+--- P 975 ---
+    rpe: Mapped[float | None] = mapped_column(Float)
+--- P 976 ---
+    set_type: Mapped[SetType] = mapped_column(Enum(SetType), default=SetType.working_set)
+--- P 977 ---
+    rest_seconds: Mapped[int | None] = mapped_column(Integer)
+--- P 978 ---
+    notes: Mapped[str | None] = mapped_column(String(255))
+--- P 979 ---
+    completed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+--- P 980 ---
+
+--- P 981 ---
+    workout_exercise: Mapped["WorkoutExercise"] = relationship(back_populates="sets")
+--- P 982 ---
+
+--- P 983 ---
+
+--- P 984 ---
+class PRCategory(str, enum.Enum):
+--- P 985 ---
+    heaviest_weight = "heaviest_weight"
+--- P 986 ---
+    most_reps = "most_reps"
+--- P 987 ---
+    highest_volume = "highest_volume"
+--- P 988 ---
+    estimated_1rm = "estimated_1rm"
+--- P 989 ---
+    longest_cardio_duration = "longest_cardio_duration"
+--- P 990 ---
+    fastest_pace = "fastest_pace"
+--- P 991 ---
+    longest_distance = "longest_distance"
+--- P 992 ---
+
+--- P 993 ---
+
+--- P 994 ---
+class PersonalRecord(Base):
+--- P 995 ---
+    __tablename__ = "personal_records"
+--- P 996 ---
+
+--- P 997 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 998 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 999 ---
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id"), nullable=False)
+--- P 1000 ---
+    category: Mapped[PRCategory] = mapped_column(Enum(PRCategory), nullable=False)
+--- P 1001 ---
+    value: Mapped[float] = mapped_column(Float, nullable=False)  # kg, reps, kg (volume), kg (1RM), seconds, etc.
+--- P 1002 ---
+    previous_value: Mapped[float | None] = mapped_column(Float)
+--- P 1003 ---
+    achieved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+--- P 1004 ---
+
+--- P 1005 ---
+    exercise: Mapped["Exercise"] = relationship()
+--- P 1006 ---
+
+--- P 1007 ---
+
+--- P 1008 ---
+
+--- P 1009 ---
+
+--- P 1010 ---
+
+--- P 1011 ---
+
+--- P 1012 ---
+
+--- P 1013 ---
+
+--- P 1014 ---
+
+--- P 1015 ---
+
+--- P 1016 ---
+
+--- P 1017 ---
+
+--- P 1018 ---
+
+--- P 1019 ---
+
+--- P 1020 ---
+
+--- P 1021 ---
+
+--- P 1022 ---
+
+--- P 1023 ---
+
+--- P 1024 ---
+
+--- P 1025 ---
+
+--- P 1026 ---
+
+--- P 1027 ---
+import enum
+--- P 1028 ---
+from datetime import datetime
+--- P 1029 ---
+
+--- P 1030 ---
+from sqlalchemy import Float, DateTime, ForeignKey, String, Enum
+--- P 1031 ---
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+--- P 1032 ---
+
+--- P 1033 ---
+from app.database import Base
+--- P 1034 ---
+
+--- P 1035 ---
+
+--- P 1036 ---
+class BodyMeasurement(Base):
+--- P 1037 ---
+    __tablename__ = "body_measurements"
+--- P 1038 ---
+
+--- P 1039 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1040 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1041 ---
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1042 ---
+
+--- P 1043 ---
+    weight_kg: Mapped[float | None] = mapped_column(Float)
+--- P 1044 ---
+    body_fat_pct: Mapped[float | None] = mapped_column(Float)
+--- P 1045 ---
+    waist_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1046 ---
+    chest_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1047 ---
+    hips_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1048 ---
+    neck_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1049 ---
+    left_arm_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1050 ---
+    right_arm_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1051 ---
+    left_thigh_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1052 ---
+    right_thigh_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1053 ---
+    calf_cm: Mapped[float | None] = mapped_column(Float)
+--- P 1054 ---
+
+--- P 1055 ---
+
+--- P 1056 ---
+class PhotoCategory(str, enum.Enum):
+--- P 1057 ---
+    front = "front"
+--- P 1058 ---
+    back = "back"
+--- P 1059 ---
+    left_side = "left_side"
+--- P 1060 ---
+    right_side = "right_side"
+--- P 1061 ---
+
+--- P 1062 ---
+
+--- P 1063 ---
+class ProgressPhoto(Base):
+--- P 1064 ---
+    __tablename__ = "progress_photos"
+--- P 1065 ---
+
+--- P 1066 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1067 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1068 ---
+    category: Mapped[PhotoCategory] = mapped_column(Enum(PhotoCategory), nullable=False)
+--- P 1069 ---
+    file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+--- P 1070 ---
+    taken_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1071 ---
+
+--- P 1072 ---
+
+--- P 1073 ---
+
+--- P 1074 ---
+
+--- P 1075 ---
+
+--- P 1076 ---
+
+--- P 1077 ---
+
+--- P 1078 ---
+
+--- P 1079 ---
+
+--- P 1080 ---
+
+--- P 1081 ---
+
+--- P 1082 ---
+
+--- P 1083 ---
+
+--- P 1084 ---
+
+--- P 1085 ---
+
+--- P 1086 ---
+
+--- P 1087 ---
+
+--- P 1088 ---
+
+--- P 1089 ---
+
+--- P 1090 ---
+import enum
+--- P 1091 ---
+from datetime import datetime
+--- P 1092 ---
+
+--- P 1093 ---
+from sqlalchemy import String, Float, DateTime, ForeignKey, Enum, Boolean, Integer
+--- P 1094 ---
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+--- P 1095 ---
+
+--- P 1096 ---
+from app.database import Base
+--- P 1097 ---
+
+--- P 1098 ---
+
+--- P 1099 ---
+class MealType(str, enum.Enum):
+--- P 1100 ---
+    breakfast = "breakfast"
+--- P 1101 ---
+    lunch = "lunch"
+--- P 1102 ---
+    dinner = "dinner"
+--- P 1103 ---
+    snack = "snack"
+--- P 1104 ---
+    drink = "drink"
+--- P 1105 ---
+
+--- P 1106 ---
+
+--- P 1107 ---
+class Food(Base):
+--- P 1108 ---
+    __tablename__ = "foods"
+--- P 1109 ---
+
+--- P 1110 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1111 ---
+    name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+--- P 1112 ---
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+--- P 1113 ---
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True)
+--- P 1114 ---
+
+--- P 1115 ---
+    # Macros per 100g / serving
+--- P 1116 ---
+    serving_size_g: Mapped[float] = mapped_column(Float, default=100.0)
+--- P 1117 ---
+    calories: Mapped[float] = mapped_column(Float, nullable=False)
+--- P 1118 ---
+    protein_g: Mapped[float] = mapped_column(Float, default=0)
+--- P 1119 ---
+    carbs_g: Mapped[float] = mapped_column(Float, default=0)
+--- P 1120 ---
+    fat_g: Mapped[float] = mapped_column(Float, default=0)
+--- P 1121 ---
+    fiber_g: Mapped[float] = mapped_column(Float, default=0)
+--- P 1122 ---
+
+--- P 1123 ---
+
+--- P 1124 ---
+class NutritionLog(Base):
+--- P 1125 ---
+    """One row = one food logged against a meal, on a given date."""
+--- P 1126 ---
+
+--- P 1127 ---
+    __tablename__ = "nutrition_logs"
+--- P 1128 ---
+
+--- P 1129 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1130 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1131 ---
+    food_id: Mapped[int] = mapped_column(ForeignKey("foods.id"), nullable=False)
+--- P 1132 ---
+    meal_type: Mapped[MealType] = mapped_column(Enum(MealType), nullable=False)
+--- P 1133 ---
+    servings: Mapped[float] = mapped_column(Float, default=1.0)
+--- P 1134 ---
+    logged_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1135 ---
+
+--- P 1136 ---
+    food: Mapped["Food"] = relationship()
+--- P 1137 ---
+
+--- P 1138 ---
+
+--- P 1139 ---
+class WaterLog(Base):
+--- P 1140 ---
+    __tablename__ = "water_logs"
+--- P 1141 ---
+
+--- P 1142 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1143 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1144 ---
+    amount_ml: Mapped[float] = mapped_column(Float, nullable=False)
+--- P 1145 ---
+    logged_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1146 ---
+
+--- P 1147 ---
+
+--- P 1148 ---
+class CardioType(str, enum.Enum):
+--- P 1149 ---
+    running = "running"
+--- P 1150 ---
+    walking = "walking"
+--- P 1151 ---
+    cycling = "cycling"
+--- P 1152 ---
+    swimming = "swimming"
+--- P 1153 ---
+    stair_climbing = "stair_climbing"
+--- P 1154 ---
+    treadmill = "treadmill"
+--- P 1155 ---
+    elliptical = "elliptical"
+--- P 1156 ---
+    other = "other"
+--- P 1157 ---
+
+--- P 1158 ---
+
+--- P 1159 ---
+class CardioLog(Base):
+--- P 1160 ---
+    __tablename__ = "cardio_logs"
+--- P 1161 ---
+
+--- P 1162 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1163 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1164 ---
+    activity_type: Mapped[CardioType] = mapped_column(Enum(CardioType), nullable=False)
+--- P 1165 ---
+    duration_min: Mapped[float] = mapped_column(Float, nullable=False)
+--- P 1166 ---
+    distance_km: Mapped[float | None] = mapped_column(Float)
+--- P 1167 ---
+    calories_burned: Mapped[float | None] = mapped_column(Float)
+--- P 1168 ---
+    avg_heart_rate: Mapped[int | None] = mapped_column(Integer)
+--- P 1169 ---
+    logged_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1170 ---
+
+--- P 1171 ---
+
+--- P 1172 ---
+class StepLog(Base):
+--- P 1173 ---
+    __tablename__ = "step_logs"
+--- P 1174 ---
+
+--- P 1175 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1176 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1177 ---
+    steps: Mapped[int] = mapped_column(Integer, nullable=False)
+--- P 1178 ---
+    logged_date: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1179 ---
+
+--- P 1180 ---
+
+--- P 1181 ---
+class SleepLog(Base):
+--- P 1182 ---
+    __tablename__ = "sleep_logs"
+--- P 1183 ---
+
+--- P 1184 ---
+    id: Mapped[int] = mapped_column(primary_key=True)
+--- P 1185 ---
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+--- P 1186 ---
+    duration_hours: Mapped[float] = mapped_column(Float, nullable=False)
+--- P 1187 ---
+    quality_rating: Mapped[int | None] = mapped_column(Integer)  # 1-5
+--- P 1188 ---
+    resting_heart_rate: Mapped[int | None] = mapped_column(Integer)
+--- P 1189 ---
+    recovery_rating: Mapped[int | None] = mapped_column(Integer)  # 1-5
+--- P 1190 ---
+    soreness_rating: Mapped[int | None] = mapped_column(Integer)  # 1-5
+--- P 1191 ---
+    logged_date: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+--- P 1192 ---
+
+--- P 1193 ---
+
+--- P 1194 ---
+
+--- P 1195 ---
+
+--- P 1196 ---
+
+--- P 1197 ---
+
+--- P 1198 ---
+
+--- P 1199 ---
+
+--- P 1200 ---
+
+--- P 1201 ---
+
+--- P 1202 ---
+
+--- P 1203 ---
+
+--- P 1204 ---
+
+--- P 1205 ---
+
+--- P 1206 ---
+
+--- P 1207 ---
+
+--- P 1208 ---
+
+--- P 1209 ---
+from app.models.user import User, Profile, UserRole, Gender, FitnessLevel, Goal, ActivityLevel
+--- P 1210 ---
+from app.models.workout import (
+--- P 1211 ---
+    Exercise, Workout, WorkoutExercise, WorkoutSet, PersonalRecord,
+--- P 1212 ---
+    MuscleCategory, Difficulty, SetType, WorkoutStatus, PRCategory,
+--- P 1213 ---
+)
+--- P 1214 ---
+from app.models.progress import BodyMeasurement, ProgressPhoto, PhotoCategory
+--- P 1215 ---
+from app.models.nutrition import Food, NutritionLog, WaterLog, CardioLog, StepLog, SleepLog, MealType, CardioType
+--- P 1216 ---
+from app.models.misc import Achievement, UserAchievement, AIRecommendation
+--- P 1217 ---
+
+--- P 1218 ---
+__all__ = [
+--- P 1219 ---
+    "User", "Profile", "UserRole", "Gender", "FitnessLevel", "Goal", "ActivityLevel",
+--- P 1220 ---
+    "Exercise", "Workout", "WorkoutExercise", "WorkoutSet", "PersonalRecord",
+--- P 1221 ---
+    "MuscleCategory", "Difficulty", "SetType", "WorkoutStatus", "PRCategory",
+--- P 1222 ---
+    "BodyMeasurement", "ProgressPhoto", "PhotoCategory",
+--- P 1223 ---
+    "Food", "NutritionLog", "WaterLog", "CardioLog", "StepLog", "SleepLog", "MealType", "CardioType",
+--- P 1224 ---
+    "Achievement", "UserAchievement", "AIRecommendation",
+--- P 1225 ---
+]
